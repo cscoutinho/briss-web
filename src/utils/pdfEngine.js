@@ -1,0 +1,473 @@
+import * as pdfjsLib from 'pdfjs-dist';
+import { PDFDocument, rgb, degrees, StandardFonts } from 'pdf-lib';
+
+// Set up PDF.js worker with local public worker and CDN fallback
+if (typeof window !== 'undefined') {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.js';
+}
+
+/**
+ * Scan Page Visual Bounds (capturing both full-page ink and core body zone)
+ */
+function scanPageVisualBounds(ctx, width, height, scale) {
+  const imgData = ctx.getImageData(0, 0, width, height).data;
+
+  const threshold = 234;
+  let fullMinX = width;
+  let fullMaxX = 0;
+  let fullMinY = height;
+  let fullMaxY = 0;
+  let totalInkPixels = 0;
+
+  // Core zone limits (excluding top 8% and bottom 8%)
+  const coreTop = Math.floor(height * 0.08);
+  const coreBottom = Math.floor(height * 0.92);
+  let coreMinX = width;
+  let coreMaxX = 0;
+  let coreInkPixels = 0;
+
+  for (let y = 0; y < height; y += 2) {
+    const isCore = y >= coreTop && y <= coreBottom;
+    for (let x = 0; x < width; x += 2) {
+      const idx = (y * width + x) * 4;
+      const r = imgData[idx];
+      const g = imgData[idx + 1];
+      const b = imgData[idx + 2];
+      const a = imgData[idx + 3];
+
+      if (a > 40 && (r < threshold || g < threshold || b < threshold)) {
+        totalInkPixels++;
+        if (x < fullMinX) fullMinX = x;
+        if (x > fullMaxX) fullMaxX = x;
+        if (y < fullMinY) fullMinY = y;
+        if (y > fullMaxY) fullMaxY = y;
+
+        if (isCore) {
+          coreInkPixels++;
+          if (x < coreMinX) coreMinX = x;
+          if (x > coreMaxX) coreMaxX = x;
+        }
+      }
+    }
+  }
+
+  const hasContent = totalInkPixels > 10 && fullMaxX > fullMinX;
+
+  const visualLeft = hasContent ? Math.round(fullMinX / scale) : 0;
+  const visualRight = hasContent ? Math.round(fullMaxX / scale) : Math.round(width / scale);
+  const visualTop = hasContent ? Math.round(fullMinY / scale) : 0;
+  const visualBottom = hasContent ? Math.round(fullMaxY / scale) : Math.round(height / scale);
+  const visualWidth = Math.max(10, visualRight - visualLeft);
+
+  const coreLeft = coreInkPixels > 8 ? Math.round(coreMinX / scale) : visualLeft;
+  const coreRight = coreInkPixels > 8 ? Math.round(coreMaxX / scale) : visualRight;
+  const coreWidth = Math.max(10, coreRight - coreLeft);
+
+  return {
+    hasContent,
+    totalInkPixels,
+    visualLeft,
+    visualRight,
+    visualTop,
+    visualBottom,
+    visualWidth,
+    coreLeft,
+    coreRight,
+    coreWidth,
+  };
+}
+
+/**
+ * Load PDF Document and extract TRUE visual dimensions
+ */
+export async function loadPdf(fileOrBuffer, onProgress = () => {}) {
+  let uint8Array;
+  let fileName = 'document.pdf';
+
+  if (fileOrBuffer instanceof File) {
+    const buffer = await fileOrBuffer.arrayBuffer();
+    uint8Array = new Uint8Array(buffer);
+    fileName = fileOrBuffer.name;
+  } else if (fileOrBuffer instanceof ArrayBuffer) {
+    uint8Array = new Uint8Array(fileOrBuffer);
+  } else if (fileOrBuffer instanceof Uint8Array) {
+    uint8Array = fileOrBuffer;
+  } else {
+    throw new Error('Unsupported file input type');
+  }
+
+  // Clone array buffers so PDF.js and pdf-lib can use them without detached buffer errors
+  const pdfJsData = new Uint8Array(uint8Array.slice(0));
+  const rawBytes = new Uint8Array(uint8Array.slice(0));
+
+  let pdfDoc;
+  try {
+    const loadingTask = pdfjsLib.getDocument({
+      data: pdfJsData,
+      cMapUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/',
+      cMapPacked: true,
+      standardFontDataUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/standard_fonts/',
+    });
+    pdfDoc = await loadingTask.promise;
+  } catch (err) {
+    console.warn('PDF.js worker loading error, attempting fallback without worker:', err);
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    const fallbackTask = pdfjsLib.getDocument({
+      data: new Uint8Array(uint8Array.slice(0)),
+      cMapUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/',
+      cMapPacked: true,
+    });
+    pdfDoc = await fallbackTask.promise;
+  }
+
+  const numPages = pdfDoc.numPages;
+
+  // Extract page metadata & visual bounds in parallel batches of 20 pages
+  const pagesMeta = [];
+  const BATCH_SIZE = 20;
+  const thumbScale = 0.20;
+
+  for (let b = 1; b <= numPages; b += BATCH_SIZE) {
+    const batchPromises = [];
+    const limit = Math.min(numPages + 1, b + BATCH_SIZE);
+
+    for (let pageNum = b; pageNum < limit; pageNum++) {
+      batchPromises.push((async (pNum) => {
+        try {
+          const page = await pdfDoc.getPage(pNum);
+          const viewport = page.getViewport({ scale: 1.0 });
+
+          // Fast low-res visual scan
+          const thumbViewport = page.getViewport({ scale: thumbScale });
+          const thumbCanvas = document.createElement('canvas');
+          thumbCanvas.width = Math.max(10, Math.floor(thumbViewport.width));
+          thumbCanvas.height = Math.max(10, Math.floor(thumbViewport.height));
+          const ctx = thumbCanvas.getContext('2d', { willReadFrequently: true });
+
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, thumbCanvas.width, thumbCanvas.height);
+
+          await page.render({
+            canvasContext: ctx,
+            viewport: thumbViewport,
+          }).promise;
+
+          const bounds = scanPageVisualBounds(ctx, thumbCanvas.width, thumbCanvas.height, thumbScale);
+
+          if (typeof page.cleanup === 'function') page.cleanup();
+
+          return {
+            pageNumber: pNum,
+            width: Math.round(viewport.width),
+            height: Math.round(viewport.height),
+            rotation: viewport.rotation || 0,
+            aspectRatio: Number((viewport.width / viewport.height).toFixed(3)),
+            hasContent: bounds.hasContent,
+            visualLeft: bounds.visualLeft,
+            visualRight: bounds.visualRight,
+            visualTop: bounds.visualTop,
+            visualBottom: bounds.visualBottom,
+            visualWidth: bounds.visualWidth,
+            coreLeft: bounds.coreLeft,
+            coreRight: bounds.coreRight,
+            coreWidth: bounds.coreWidth,
+          };
+        } catch (err) {
+          return {
+            pageNumber: pNum,
+            width: 595,
+            height: 842,
+            rotation: 0,
+            aspectRatio: 0.707,
+            hasContent: true,
+            visualLeft: 90,
+            visualRight: 470,
+            visualTop: 60,
+            visualBottom: 780,
+            visualWidth: 380,
+            coreLeft: 90,
+            coreRight: 470,
+            coreWidth: 380,
+          };
+        }
+      })(pageNum));
+    }
+
+    const batchResults = await Promise.all(batchPromises);
+    pagesMeta.push(...batchResults);
+    onProgress(Math.round((limit / numPages) * 100));
+  }
+
+  return {
+    pdfJsDoc: pdfDoc,
+    rawBytes,
+    fileName,
+    numPages,
+    pagesMeta,
+  };
+}
+
+/**
+ * Render a single page to an HTML5 canvas
+ */
+export async function renderPageToCanvas(pdfDoc, pageNumber, scale = 1.5) {
+  const page = await pdfDoc.getPage(pageNumber);
+  const viewport = page.getViewport({ scale });
+  const canvas = document.createElement('canvas');
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  canvas.width = Math.floor(viewport.width);
+  canvas.height = Math.floor(viewport.height);
+
+  const renderContext = {
+    canvasContext: context,
+    viewport,
+  };
+  await page.render(renderContext).promise;
+  if (typeof page.cleanup === 'function') page.cleanup();
+  return canvas;
+}
+
+/**
+ * Generate Multi-Page Ghost Composite Overlay (Exact Briss Algorithm)
+ * Renders multiple pages on top of each other using 'darken' blend mode
+ * with crisp resolution and smooth pixel density accumulation.
+ */
+export async function generateCompositeOverlay({
+  pdfDoc,
+  pageNumbers,
+  scale = 1.25,
+  opacity = 0.85,
+  sampleMax = 50,
+  onProgress = () => {},
+}) {
+  if (!pageNumbers || pageNumbers.length === 0) return null;
+
+  let targetPages = [...pageNumbers];
+  if (targetPages.length > sampleMax) {
+    const step = Math.ceil(targetPages.length / sampleMax);
+    targetPages = targetPages.filter((_, idx) => idx % step === 0);
+  }
+
+  const firstPage = await pdfDoc.getPage(targetPages[0]);
+  const viewport = firstPage.getViewport({ scale });
+  const width = Math.floor(viewport.width);
+  const height = Math.floor(viewport.height);
+  if (typeof firstPage.cleanup === 'function') firstPage.cleanup();
+
+  // Main composite canvas
+  const compositeCanvas = document.createElement('canvas');
+  compositeCanvas.width = width;
+  compositeCanvas.height = height;
+  const ctx = compositeCanvas.getContext('2d', { willReadFrequently: true });
+
+  // Pure white base
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+
+  // Temporary page canvas
+  const pageCanvas = document.createElement('canvas');
+  pageCanvas.width = width;
+  pageCanvas.height = height;
+  const pageCtx = pageCanvas.getContext('2d', { willReadFrequently: true });
+
+  const total = targetPages.length;
+
+  for (let i = 0; i < total; i++) {
+    const pageNum = targetPages[i];
+    try {
+      const page = await pdfDoc.getPage(pageNum);
+      const pageViewport = page.getViewport({ scale });
+
+      pageCtx.clearRect(0, 0, width, height);
+      pageCtx.fillStyle = '#ffffff';
+      pageCtx.fillRect(0, 0, width, height);
+
+      await page.render({
+        canvasContext: pageCtx,
+        viewport: pageViewport,
+      }).promise;
+
+      // Darken composite blend mode: min(source, destination)
+      ctx.save();
+      ctx.globalCompositeOperation = i === 0 ? 'source-over' : 'darken';
+      ctx.globalAlpha = i === 0 ? 1.0 : opacity;
+      ctx.drawImage(pageCanvas, 0, 0, width, height);
+      ctx.restore();
+
+      if (typeof page.cleanup === 'function') page.cleanup();
+
+      onProgress(Math.round(((i + 1) / total) * 100));
+    } catch (err) {
+      console.warn(`Error rendering page ${pageNum} in composite:`, err);
+    }
+  }
+
+  return {
+    canvas: compositeCanvas,
+    width,
+    height,
+    sampledCount: total,
+    totalInCluster: pageNumbers.length,
+  };
+}
+
+/**
+ * Auto-detect text content boundaries with natural breathing margin (Smooth Padding)
+ */
+export function detectContentBounds(canvas, paddingPercent = 0.035) {
+  if (!canvas) return null;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const width = canvas.width;
+  const height = canvas.height;
+  const imgData = ctx.getImageData(0, 0, width, height).data;
+
+  let minX = width;
+  let minY = height;
+  let maxX = 0;
+  let maxY = 0;
+  let found = false;
+
+  // Threshold for detecting content vs whitespace
+  const threshold = 238;
+
+  for (let y = 0; y < height; y += 2) {
+    for (let x = 0; x < width; x += 2) {
+      const idx = (y * width + x) * 4;
+      const r = imgData[idx];
+      const g = imgData[idx + 1];
+      const b = imgData[idx + 2];
+      const a = imgData[idx + 3];
+
+      if (a > 50 && (r < threshold || g < threshold || b < threshold)) {
+        found = true;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (!found || maxX <= minX || maxY <= minY) {
+    return {
+      x: 0.08,
+      y: 0.08,
+      width: 0.84,
+      height: 0.84,
+    };
+  }
+
+  // Add smooth natural breathing padding around text
+  const padX = width * paddingPercent;
+  const padY = height * paddingPercent;
+
+  const boundedMinX = Math.max(0, minX - padX);
+  const boundedMinY = Math.max(0, minY - padY);
+  const boundedMaxX = Math.min(width, maxX + padX);
+  const boundedMaxY = Math.min(height, maxY + padY);
+
+  return {
+    x: Number((boundedMinX / width).toFixed(4)),
+    y: Number((boundedMinY / height).toFixed(4)),
+    width: Number(((boundedMaxX - boundedMinX) / width).toFixed(4)),
+    height: Number(((boundedMaxY - boundedMinY) / height).toFixed(4)),
+  };
+}
+
+/**
+ * Export Cropped and Sliced PDF losslessly using pdf-lib
+ * Perfectly handles page rotation, MediaBox offsets, CropBox, TrimBox, BleedBox
+ */
+export async function exportCroppedPdf({
+  rawBytes,
+  clusters,
+  pageAssignments,
+  safetyPaddingPoints = 4,
+  onProgress = () => {},
+}) {
+  const originalPdf = await PDFDocument.load(rawBytes);
+  const outputPdf = await PDFDocument.create();
+
+  const totalPages = originalPdf.getPageCount();
+
+  const clusterMap = new Map();
+  clusters.forEach((c) => clusterMap.set(c.id, c));
+
+  for (let pageIdx = 0; pageIdx < totalPages; pageIdx++) {
+    const pageNum = pageIdx + 1;
+    const clusterId = pageAssignments[pageNum] || clusters[0]?.id;
+    const cluster = clusterMap.get(clusterId) || clusters[0];
+
+    const boxes = cluster && cluster.boxes && cluster.boxes.length > 0
+      ? cluster.boxes
+      : [{ x: 0, y: 0, width: 1, height: 1 }];
+
+    // Sort boxes by natural reading order
+    const sortedBoxes = [...boxes].sort((a, b) => {
+      if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
+      const yDiff = a.y - b.y;
+      if (Math.abs(yDiff) > 0.1) return yDiff;
+      return a.x - b.x;
+    });
+
+    for (let boxIdx = 0; boxIdx < sortedBoxes.length; boxIdx++) {
+      const box = sortedBoxes[boxIdx];
+      const [copiedPage] = await outputPdf.copyPages(originalPdf, [pageIdx]);
+
+      const mediaBox = copiedPage.getMediaBox();
+      const originX = mediaBox ? mediaBox.x : 0;
+      const originY = mediaBox ? mediaBox.y : 0;
+      const origWidth = mediaBox ? mediaBox.width : copiedPage.getWidth();
+      const origHeight = mediaBox ? mediaBox.height : copiedPage.getHeight();
+
+      const rotation = copiedPage.getRotation().angle || 0;
+
+      let cropX, cropY, cropW, cropH;
+
+      if (rotation === 90) {
+        // Rotated 90° Clockwise
+        cropW = Math.max(1, box.height * origWidth);
+        cropH = Math.max(1, box.width * origHeight);
+        cropX = originX + (box.y * origWidth);
+        cropY = originY + (box.x * origHeight);
+      } else if (rotation === 180) {
+        // Rotated 180°
+        cropW = Math.max(1, box.width * origWidth);
+        cropH = Math.max(1, box.height * origHeight);
+        cropX = originX + (origWidth - (box.x + box.width) * origWidth);
+        cropY = originY + (box.y * origHeight);
+      } else if (rotation === 270) {
+        // Rotated 270°
+        cropW = Math.max(1, box.height * origWidth);
+        cropH = Math.max(1, box.width * origHeight);
+        cropX = originX + (origWidth - (box.y + box.height) * origWidth);
+        cropY = originY + (origHeight - (box.x + box.width) * origHeight);
+      } else {
+        // Standard 0° (unrotated)
+        cropW = Math.max(1, box.width * origWidth);
+        cropH = Math.max(1, box.height * origHeight);
+        cropX = originX + (box.x * origWidth);
+        cropY = originY + (origHeight - ((box.y + box.height) * origHeight));
+      }
+
+      // Add gentle safety breathing margin (smoothing)
+      const finalCropX = Math.max(originX, cropX - safetyPaddingPoints);
+      const finalCropY = Math.max(originY, cropY - safetyPaddingPoints);
+      const finalCropW = Math.min(origWidth, cropW + safetyPaddingPoints * 2);
+      const finalCropH = Math.min(origHeight, cropH + safetyPaddingPoints * 2);
+
+      // Apply to all standard PDF boundary boxes for universal viewer compatibility
+      copiedPage.setCropBox(finalCropX, finalCropY, finalCropW, finalCropH);
+      copiedPage.setMediaBox(finalCropX, finalCropY, finalCropW, finalCropH);
+      copiedPage.setBleedBox(finalCropX, finalCropY, finalCropW, finalCropH);
+      copiedPage.setTrimBox(finalCropX, finalCropY, finalCropW, finalCropH);
+
+      outputPdf.addPage(copiedPage);
+    }
+
+    onProgress(Math.round(((pageIdx + 1) / totalPages) * 100));
+  }
+
+  const outputBytes = await outputPdf.save();
+  return outputBytes;
+}
