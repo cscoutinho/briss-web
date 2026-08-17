@@ -376,7 +376,12 @@ export function detectContentBounds(canvas, paddingPercent = 0.035) {
 
 /**
  * Export Cropped and Sliced PDF losslessly using pdf-lib
- * Perfectly handles page rotation, MediaBox offsets, CropBox, TrimBox, BleedBox
+ * Perfectly handles page rotation, MediaBox offsets, CropBox, TrimBox, BleedBox.
+ * 
+ * Performance & Size Optimizations:
+ * 1. Single-Box Cropping (1 box/page): Mutates loaded PDFDocument in-place with zero object copier overhead.
+ * 2. Multi-Box Slicing (2-col/2-row splits): Batches all required page copies in a SINGLE copyPages call,
+ *    sharing font and stream dictionaries across the entire document (prevents 10x-50x file size explosion).
  */
 export async function exportCroppedPdf({
   rawBytes,
@@ -385,13 +390,15 @@ export async function exportCroppedPdf({
   safetyPaddingPoints = 4,
   onProgress = () => {},
 }) {
-  const originalPdf = await PDFDocument.load(rawBytes);
-  const outputPdf = await PDFDocument.create();
-
+  const originalPdf = await PDFDocument.load(rawBytes, { ignoreEncryption: true });
   const totalPages = originalPdf.getPageCount();
 
   const clusterMap = new Map();
   clusters.forEach((c) => clusterMap.set(c.id, c));
+
+  // Determine boxes for each page
+  const pageBoxMap = [];
+  let hasMultiBox = false;
 
   for (let pageIdx = 0; pageIdx < totalPages; pageIdx++) {
     const pageNum = pageIdx + 1;
@@ -402,7 +409,6 @@ export async function exportCroppedPdf({
       ? cluster.boxes
       : [{ x: 0, y: 0, width: 1, height: 1 }];
 
-    // Sort boxes by natural reading order
     const sortedBoxes = [...boxes].sort((a, b) => {
       if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
       const yDiff = a.y - b.y;
@@ -410,64 +416,94 @@ export async function exportCroppedPdf({
       return a.x - b.x;
     });
 
-    for (let boxIdx = 0; boxIdx < sortedBoxes.length; boxIdx++) {
-      const box = sortedBoxes[boxIdx];
-      const [copiedPage] = await outputPdf.copyPages(originalPdf, [pageIdx]);
-
-      const mediaBox = copiedPage.getMediaBox();
-      const originX = mediaBox ? mediaBox.x : 0;
-      const originY = mediaBox ? mediaBox.y : 0;
-      const origWidth = mediaBox ? mediaBox.width : copiedPage.getWidth();
-      const origHeight = mediaBox ? mediaBox.height : copiedPage.getHeight();
-
-      const rotation = copiedPage.getRotation().angle || 0;
-
-      let cropX, cropY, cropW, cropH;
-
-      if (rotation === 90) {
-        // Rotated 90° Clockwise
-        cropW = Math.max(1, box.height * origWidth);
-        cropH = Math.max(1, box.width * origHeight);
-        cropX = originX + (box.y * origWidth);
-        cropY = originY + (box.x * origHeight);
-      } else if (rotation === 180) {
-        // Rotated 180°
-        cropW = Math.max(1, box.width * origWidth);
-        cropH = Math.max(1, box.height * origHeight);
-        cropX = originX + (origWidth - (box.x + box.width) * origWidth);
-        cropY = originY + (box.y * origHeight);
-      } else if (rotation === 270) {
-        // Rotated 270°
-        cropW = Math.max(1, box.height * origWidth);
-        cropH = Math.max(1, box.width * origHeight);
-        cropX = originX + (origWidth - (box.y + box.height) * origWidth);
-        cropY = originY + (origHeight - (box.x + box.width) * origHeight);
-      } else {
-        // Standard 0° (unrotated)
-        cropW = Math.max(1, box.width * origWidth);
-        cropH = Math.max(1, box.height * origHeight);
-        cropX = originX + (box.x * origWidth);
-        cropY = originY + (origHeight - ((box.y + box.height) * origHeight));
-      }
-
-      // Add gentle safety breathing margin (smoothing)
-      const finalCropX = Math.max(originX, cropX - safetyPaddingPoints);
-      const finalCropY = Math.max(originY, cropY - safetyPaddingPoints);
-      const finalCropW = Math.min(origWidth, cropW + safetyPaddingPoints * 2);
-      const finalCropH = Math.min(origHeight, cropH + safetyPaddingPoints * 2);
-
-      // Apply to all standard PDF boundary boxes for universal viewer compatibility
-      copiedPage.setCropBox(finalCropX, finalCropY, finalCropW, finalCropH);
-      copiedPage.setMediaBox(finalCropX, finalCropY, finalCropW, finalCropH);
-      copiedPage.setBleedBox(finalCropX, finalCropY, finalCropW, finalCropH);
-      copiedPage.setTrimBox(finalCropX, finalCropY, finalCropW, finalCropH);
-
-      outputPdf.addPage(copiedPage);
+    if (sortedBoxes.length > 1) {
+      hasMultiBox = true;
     }
-
-    onProgress(Math.round(((pageIdx + 1) / totalPages) * 100));
+    pageBoxMap.push({ pageIdx, boxes: sortedBoxes });
   }
 
-  const outputBytes = await outputPdf.save();
-  return outputBytes;
+  // Helper to compute and apply crop bounds to a PDFPage
+  const applyBoxToPage = (page, box) => {
+    const mediaBox = page.getMediaBox();
+    const originX = mediaBox ? mediaBox.x : 0;
+    const originY = mediaBox ? mediaBox.y : 0;
+    const origWidth = mediaBox ? mediaBox.width : page.getWidth();
+    const origHeight = mediaBox ? mediaBox.height : page.getHeight();
+
+    const rotation = page.getRotation().angle || 0;
+    let cropX, cropY, cropW, cropH;
+
+    if (rotation === 90) {
+      cropW = Math.max(1, box.height * origWidth);
+      cropH = Math.max(1, box.width * origHeight);
+      cropX = originX + (box.y * origWidth);
+      cropY = originY + (box.x * origHeight);
+    } else if (rotation === 180) {
+      cropW = Math.max(1, box.width * origWidth);
+      cropH = Math.max(1, box.height * origHeight);
+      cropX = originX + (origWidth - (box.x + box.width) * origWidth);
+      cropY = originY + (box.y * origHeight);
+    } else if (rotation === 270) {
+      cropW = Math.max(1, box.height * origWidth);
+      cropH = Math.max(1, box.width * origHeight);
+      cropX = originX + (origWidth - (box.y + box.height) * origWidth);
+      cropY = originY + (origHeight - (box.x + box.width) * origHeight);
+    } else {
+      cropW = Math.max(1, box.width * origWidth);
+      cropH = Math.max(1, box.height * origHeight);
+      cropX = originX + (box.x * origWidth);
+      cropY = originY + (origHeight - ((box.y + box.height) * origHeight));
+    }
+
+    const pad = (box.x === 0 && box.y === 0 && box.width === 1 && box.height === 1) ? 0 : safetyPaddingPoints;
+    const finalCropX = Math.max(originX, cropX - pad);
+    const finalCropY = Math.max(originY, cropY - pad);
+    const finalCropW = Math.min(origWidth, cropW + pad * 2);
+    const finalCropH = Math.min(origHeight, cropH + pad * 2);
+
+    page.setCropBox(finalCropX, finalCropY, finalCropW, finalCropH);
+    page.setMediaBox(finalCropX, finalCropY, finalCropW, finalCropH);
+    page.setBleedBox(finalCropX, finalCropY, finalCropW, finalCropH);
+    page.setTrimBox(finalCropX, finalCropY, finalCropW, finalCropH);
+  };
+
+  if (!hasMultiBox) {
+    // Mode A: In-place direct mutation (super fast, minimal memory, preserves all outline/metadata)
+    for (let i = 0; i < totalPages; i++) {
+      const page = originalPdf.getPage(i);
+      const box = pageBoxMap[i].boxes[0] || { x: 0, y: 0, width: 1, height: 1 };
+      applyBoxToPage(page, box);
+      onProgress(Math.round(((i + 1) / totalPages) * 100));
+    }
+    const outputBytes = await originalPdf.save({ useObjectStreams: true });
+    return outputBytes;
+  } else {
+    // Mode B: Multi-box slicing with single-batch copyPages to prevent font duplication bloat
+    const outputPdf = await PDFDocument.create();
+    const pageIndicesToCopy = [];
+    const boxPlan = [];
+
+    for (let i = 0; i < totalPages; i++) {
+      const { pageIdx, boxes } = pageBoxMap[i];
+      for (const box of boxes) {
+        pageIndicesToCopy.push(pageIdx);
+        boxPlan.push(box);
+      }
+    }
+
+    // Copy all pages in ONE single call so font and stream dictionaries are shared
+    const copiedPages = await outputPdf.copyPages(originalPdf, pageIndicesToCopy);
+    const totalSlices = copiedPages.length;
+
+    for (let sliceIdx = 0; sliceIdx < totalSlices; sliceIdx++) {
+      const page = copiedPages[sliceIdx];
+      const box = boxPlan[sliceIdx];
+      applyBoxToPage(page, box);
+      outputPdf.addPage(page);
+      onProgress(Math.round(((sliceIdx + 1) / totalSlices) * 100));
+    }
+
+    const outputBytes = await outputPdf.save({ useObjectStreams: true });
+    return outputBytes;
+  }
 }
