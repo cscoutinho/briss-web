@@ -126,6 +126,16 @@ export default function App() {
     setSelectedBoxId(newClusters[0]?.boxes[0]?.id || null);
   };
 
+  // Close Exclude Pages Dialog (cancelling initial load if pending)
+  const handleCloseExcludePages = useCallback(() => {
+    setIsExcludePagesOpen(false);
+    if (isInitialLoadExclude && pendingPdfData) {
+      // User cancelled initial load
+      setPendingPdfData(null);
+      setIsInitialLoadExclude(false);
+    }
+  }, [isInitialLoadExclude, pendingPdfData]);
+
   // Apply Excluded Pages (from Pre-Load Dialog or Menu Bar)
   const handleApplyExcludedPages = (pages) => {
     if (isInitialLoadExclude && pendingPdfData) {
@@ -370,7 +380,32 @@ export default function App() {
 
   // Keyboard Shortcuts
   useEffect(() => {
+    const isAnyModalOpen =
+      isCropDialogOpen ||
+      isPreviewOpen ||
+      isAboutOpen ||
+      isHelpOpen ||
+      isExcludePagesOpen;
+
     const handleKeyDown = (e) => {
+      if (isAnyModalOpen) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          if (isHelpOpen) {
+            setIsHelpOpen(false);
+          } else if (isAboutOpen) {
+            setIsAboutOpen(false);
+          } else if (isPreviewOpen) {
+            setIsPreviewOpen(false);
+          } else if (isCropDialogOpen) {
+            if (!isExporting) setIsCropDialogOpen(false);
+          } else if (isExcludePagesOpen) {
+            handleCloseExcludePages();
+          }
+        }
+        return;
+      }
+
       if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
@@ -405,7 +440,7 @@ export default function App() {
         return;
       }
       if (e.key === '0') {
-        setZoom(0.75);
+        setZoom(1.0);
         return;
       }
 
@@ -439,7 +474,19 @@ export default function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [pdfData, selectedClusterId, selectedBoxId, clusters]);
+  }, [
+    pdfData,
+    selectedClusterId,
+    selectedBoxId,
+    clusters,
+    isCropDialogOpen,
+    isPreviewOpen,
+    isAboutOpen,
+    isHelpOpen,
+    isExcludePagesOpen,
+    isExporting,
+    handleCloseExcludePages,
+  ]);
 
   const activeDoc = pdfData || pendingPdfData;
 
@@ -559,14 +606,7 @@ export default function App() {
       {/* Exclude Pages Dialog (Pre-load initial dialog or live re-cluster) */}
       <ExcludePagesDialog
         isOpen={isExcludePagesOpen}
-        onClose={() => {
-          setIsExcludePagesOpen(false);
-          if (isInitialLoadExclude && pendingPdfData) {
-            // User cancelled initial load
-            setPendingPdfData(null);
-            setIsInitialLoadExclude(false);
-          }
-        }}
+        onClose={handleCloseExcludePages}
         fileName={activeDoc?.fileName}
         numPages={activeDoc?.numPages || 0}
         currentExcludedPages={excludedPages}
