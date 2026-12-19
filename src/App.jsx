@@ -211,15 +211,18 @@ export default function App() {
   const handleAutoSnapBox = (clusterId, boxId) => {
     const canvas = clusterCanvases[clusterId];
     if (!canvas) return;
-    const bounds = detectContentBounds(canvas, 0.035);
-    if (!bounds) return;
 
     setClusters((prev) =>
       prev.map((c) => {
         if (c.id !== clusterId) return c;
+        const isMultiBox = c.boxes.length > 1;
         return {
           ...c,
-          boxes: c.boxes.map((b) => (b.id === boxId ? { ...b, ...bounds } : b)),
+          boxes: c.boxes.map((b) => {
+            if (b.id !== boxId) return b;
+            const bounds = detectContentBounds(canvas, 0.035, isMultiBox ? b : undefined);
+            return bounds ? { ...b, ...bounds } : b;
+          }),
         };
       })
     );
@@ -232,11 +235,13 @@ export default function App() {
         if (cluster.isExcluded) return cluster; // Don't shrink full-page excluded cluster
         const canvas = clusterCanvases[cluster.id];
         if (!canvas || cluster.boxes.length === 0) return cluster;
-        const bounds = detectContentBounds(canvas, 0.035);
-        if (!bounds) return cluster;
+        const isMultiBox = cluster.boxes.length > 1;
         return {
           ...cluster,
-          boxes: cluster.boxes.map((b, idx) => (idx === 0 ? { ...b, ...bounds } : b)),
+          boxes: cluster.boxes.map((b) => {
+            const bounds = detectContentBounds(canvas, 0.035, isMultiBox ? b : undefined);
+            return bounds ? { ...b, ...bounds } : b;
+          }),
         };
       })
     );
