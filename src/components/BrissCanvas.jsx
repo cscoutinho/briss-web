@@ -45,14 +45,33 @@ export default function BrissCanvas({
     return { x, y };
   }, []);
 
-  // Handle Mouse Down on Cluster Sheet (Start Drawing New Rectangle)
-  const handleSheetMouseDown = (e, cluster, sheetElem) => {
-    if (e.button !== 0) return;
+  // Helper to accept primary touch/pen contacts and primary left-mouse clicks
+  const isPrimaryActionPointer = (e) => {
+    if (!e.isPrimary) return false;
+    return e.pointerType !== 'mouse' || e.button === 0;
+  };
+
+  // Safely capture pointer so fast drags remain tracked
+  const capturePointer = (e) => {
+    if (typeof e.currentTarget?.setPointerCapture === 'function') {
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable (e.g. synthetic events)
+      }
+    }
+  };
+
+  // Handle Pointer Down on Cluster Sheet (Start Drawing New Rectangle)
+  const handleSheetPointerDown = (e, cluster, sheetElem) => {
+    if (!isPrimaryActionPointer(e)) return;
     if (e.target.closest('.briss-crop-rect') || e.target.closest('.briss-rect-handle') || e.target.closest('.rect-btn-delete')) return;
 
+    capturePointer(e);
     const pt = getNormalizedPoint(e, sheetElem);
     setDrawingClusterId(cluster.id);
     setDrawingRect({
+      pointerId: e.pointerId,
       startX: pt.x,
       startY: pt.y,
       currentX: pt.x,
@@ -61,16 +80,18 @@ export default function BrissCanvas({
     });
   };
 
-  // Handle Mouse Down on Rectangle (Move or Resize)
-  const handleRectMouseDown = (e, cluster, box, sheetElem, handleType = null) => {
-    if (e.button !== 0) return;
+  // Handle Pointer Down on Rectangle (Move or Resize)
+  const handleRectPointerDown = (e, cluster, box, sheetElem, handleType = null) => {
+    if (!isPrimaryActionPointer(e)) return;
     if (e.target.closest('.rect-btn-delete')) return;
     e.stopPropagation();
 
+    capturePointer(e);
     onSelectBox(cluster.id, box.id);
     const pt = getNormalizedPoint(e, sheetElem);
 
     setDragAction({
+      pointerId: e.pointerId,
       type: handleType ? 'handle' : 'move',
       handle: handleType,
       clusterId: cluster.id,
@@ -100,6 +121,7 @@ export default function BrissCanvas({
     const handlePointerMove = (e) => {
       // 1. Handling Drawing New Rectangle
       if (drawingClusterId && drawingRect && drawingRect.sheetElem) {
+        if (drawingRect.pointerId !== undefined && e.pointerId !== drawingRect.pointerId) return;
         const pt = getNormalizedPoint(e, drawingRect.sheetElem);
         setDrawingRect((prev) => prev ? { ...prev, currentX: pt.x, currentY: pt.y } : null);
         return;
@@ -107,6 +129,7 @@ export default function BrissCanvas({
 
       // 2. Handling Dragging / Resizing
       if (dragAction && dragAction.sheetElem) {
+        if (dragAction.pointerId !== undefined && e.pointerId !== dragAction.pointerId) return;
         const pt = getNormalizedPoint(e, dragAction.sheetElem);
         const dx = pt.x - dragAction.startX;
         const dy = pt.y - dragAction.startY;
@@ -172,9 +195,10 @@ export default function BrissCanvas({
       }
     };
 
-    const handlePointerUp = () => {
+    const handlePointerUp = (e) => {
       // Finish Drawing
       if (drawingClusterId && drawingRect) {
+        if (drawingRect.pointerId !== undefined && e.pointerId !== drawingRect.pointerId) return;
         const x = Math.min(drawingRect.startX, drawingRect.currentX);
         const y = Math.min(drawingRect.startY, drawingRect.currentY);
         const w = Math.abs(drawingRect.currentX - drawingRect.startX);
@@ -202,15 +226,33 @@ export default function BrissCanvas({
       }
 
       if (dragAction) {
+        if (dragAction.pointerId !== undefined && e.pointerId !== dragAction.pointerId) return;
         setDragAction(null);
+      }
+    };
+
+    const handlePointerCancel = (e) => {
+      if (drawingClusterId && drawingRect) {
+        if (drawingRect.pointerId === undefined || e.pointerId === drawingRect.pointerId) {
+          setDrawingClusterId(null);
+          setDrawingRect(null);
+        }
+      }
+
+      if (dragAction) {
+        if (dragAction.pointerId === undefined || e.pointerId === dragAction.pointerId) {
+          setDragAction(null);
+        }
       }
     };
 
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerCancel);
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerCancel);
     };
   }, [
     dragAction,
@@ -357,7 +399,7 @@ export default function BrissCanvas({
                   width: canvas ? `${canvas.width}px` : '420px',
                   height: canvas ? `${canvas.height}px` : '600px',
                 }}
-                onMouseDown={(e) => handleSheetMouseDown(e, cluster, e.currentTarget)}
+                onPointerDown={(e) => handleSheetPointerDown(e, cluster, e.currentTarget)}
               >
                 {/* Overlay Canvas */}
                 {canvas && (
@@ -408,7 +450,7 @@ export default function BrissCanvas({
                         width: `${box.width * 100}%`,
                         height: `${box.height * 100}%`,
                       }}
-                      onMouseDown={(e) => handleRectMouseDown(e, cluster, box, e.currentTarget.parentElement)}
+                      onPointerDown={(e) => handleRectPointerDown(e, cluster, box, e.currentTarget.parentElement)}
                       onContextMenu={(e) => handleRectContextMenu(e, cluster, box)}
                     >
                       {/* Number Badge (1, 2, 3...) */}
@@ -435,36 +477,36 @@ export default function BrissCanvas({
                         <>
                           <div
                             className="briss-rect-handle handle-nw"
-                            onMouseDown={(e) => handleRectMouseDown(e, cluster, box, e.currentTarget.parentElement.parentElement, 'nw')}
+                            onPointerDown={(e) => handleRectPointerDown(e, cluster, box, e.currentTarget.parentElement.parentElement, 'nw')}
                           />
                           <div
                             className="briss-rect-handle handle-ne"
-                            onMouseDown={(e) => handleRectMouseDown(e, cluster, box, e.currentTarget.parentElement.parentElement, 'ne')}
+                            onPointerDown={(e) => handleRectPointerDown(e, cluster, box, e.currentTarget.parentElement.parentElement, 'ne')}
                           />
                           <div
                             className="briss-rect-handle handle-se"
-                            onMouseDown={(e) => handleRectMouseDown(e, cluster, box, e.currentTarget.parentElement.parentElement, 'se')}
+                            onPointerDown={(e) => handleRectPointerDown(e, cluster, box, e.currentTarget.parentElement.parentElement, 'se')}
                           />
                           <div
                             className="briss-rect-handle handle-sw"
-                            onMouseDown={(e) => handleRectMouseDown(e, cluster, box, e.currentTarget.parentElement.parentElement, 'sw')}
+                            onPointerDown={(e) => handleRectPointerDown(e, cluster, box, e.currentTarget.parentElement.parentElement, 'sw')}
                           />
 
                           <div
                             className="briss-rect-handle handle-n"
-                            onMouseDown={(e) => handleRectMouseDown(e, cluster, box, e.currentTarget.parentElement.parentElement, 'n')}
+                            onPointerDown={(e) => handleRectPointerDown(e, cluster, box, e.currentTarget.parentElement.parentElement, 'n')}
                           />
                           <div
                             className="briss-rect-handle handle-e"
-                            onMouseDown={(e) => handleRectMouseDown(e, cluster, box, e.currentTarget.parentElement.parentElement, 'e')}
+                            onPointerDown={(e) => handleRectPointerDown(e, cluster, box, e.currentTarget.parentElement.parentElement, 'e')}
                           />
                           <div
                             className="briss-rect-handle handle-s"
-                            onMouseDown={(e) => handleRectMouseDown(e, cluster, box, e.currentTarget.parentElement.parentElement, 's')}
+                            onPointerDown={(e) => handleRectPointerDown(e, cluster, box, e.currentTarget.parentElement.parentElement, 's')}
                           />
                           <div
                             className="briss-rect-handle handle-w"
-                            onMouseDown={(e) => handleRectMouseDown(e, cluster, box, e.currentTarget.parentElement.parentElement, 'w')}
+                            onPointerDown={(e) => handleRectPointerDown(e, cluster, box, e.currentTarget.parentElement.parentElement, 'w')}
                           />
                         </>
                       )}
