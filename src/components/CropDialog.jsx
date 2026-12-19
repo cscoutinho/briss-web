@@ -1,5 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { RotateCcw, AlertTriangle } from 'lucide-react';
+
+function buildDefaultOutputName(fileName) {
+  const normalized = (fileName || '').trim() || 'document.pdf';
+  const base = normalized.replace(/\.pdf$/i, '') || 'document';
+  return `${base}_cropped.pdf`;
+}
 
 export default function CropDialog({
   isOpen,
@@ -13,10 +19,11 @@ export default function CropDialog({
   isExporting,
   exportProgress,
 }) {
-  const [outputName, setOutputName] = useState(() => {
-    const base = (fileName || 'document.pdf').replace(/\.pdf$/i, '');
-    return `${base}_cropped.pdf`;
-  });
+  const [outputName, setOutputName] = useState(() => buildDefaultOutputName(fileName));
+
+  useEffect(() => {
+    setOutputName(buildDefaultOutputName(fileName));
+  }, [fileName, isOpen]);
 
   if (!isOpen) return null;
 
@@ -128,7 +135,7 @@ export default function CropDialog({
           </button>
           <button
             className="briss-btn btn-primary"
-            onClick={() => onConfirmCrop(outputName)}
+            onClick={() => onConfirmCrop(outputName.trim() || buildDefaultOutputName(fileName))}
             disabled={isExporting}
           >
             {isExporting ? 'Cropping...' : `Crop & Save PDF (${totalOutputPages} Pages)`}
