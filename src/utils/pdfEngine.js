@@ -424,13 +424,37 @@ export async function exportCroppedPdf({
 
   // Helper to compute and apply crop bounds to a PDFPage
   const applyBoxToPage = (page, box) => {
-    const mediaBox = page.getMediaBox();
-    const originX = mediaBox ? mediaBox.x : 0;
-    const originY = mediaBox ? mediaBox.y : 0;
-    const origWidth = mediaBox ? mediaBox.width : page.getWidth();
-    const origHeight = mediaBox ? mediaBox.height : page.getHeight();
+    const mediaBox = page.getMediaBox() || {
+      x: 0,
+      y: 0,
+      width: page.getWidth(),
+      height: page.getHeight(),
+    };
+    const cropBox = typeof page.getCropBox === 'function' ? page.getCropBox() : null;
 
-    const rotation = page.getRotation().angle || 0;
+    let sourceBox = mediaBox;
+    if (cropBox) {
+      const interX1 = Math.max(mediaBox.x, cropBox.x);
+      const interY1 = Math.max(mediaBox.y, cropBox.y);
+      const interX2 = Math.min(mediaBox.x + mediaBox.width, cropBox.x + cropBox.width);
+      const interY2 = Math.min(mediaBox.y + mediaBox.height, cropBox.y + cropBox.height);
+      if (interX2 > interX1 && interY2 > interY1) {
+        sourceBox = {
+          x: interX1,
+          y: interY1,
+          width: interX2 - interX1,
+          height: interY2 - interY1,
+        };
+      }
+    }
+
+    const originX = sourceBox.x;
+    const originY = sourceBox.y;
+    const origWidth = sourceBox.width;
+    const origHeight = sourceBox.height;
+
+    const rawRotation = page.getRotation()?.angle || 0;
+    const rotation = ((rawRotation % 360) + 360) % 360;
     let cropX, cropY, cropW, cropH;
 
     if (rotation === 90) {
@@ -456,10 +480,14 @@ export async function exportCroppedPdf({
     }
 
     const pad = (box.x === 0 && box.y === 0 && box.width === 1 && box.height === 1) ? 0 : safetyPaddingPoints;
-    const finalCropX = Math.max(originX, cropX - pad);
-    const finalCropY = Math.max(originY, cropY - pad);
-    const finalCropW = Math.min(origWidth, cropW + pad * 2);
-    const finalCropH = Math.min(origHeight, cropH + pad * 2);
+    const maxRight = originX + origWidth;
+    const maxTop = originY + origHeight;
+    const finalCropX = Math.max(originX, Math.min(maxRight, cropX - pad));
+    const finalCropY = Math.max(originY, Math.min(maxTop, cropY - pad));
+    const finalCropRight = Math.min(maxRight, Math.max(finalCropX, cropX + cropW + pad));
+    const finalCropTop = Math.min(maxTop, Math.max(finalCropY, cropY + cropH + pad));
+    const finalCropW = finalCropRight - finalCropX;
+    const finalCropH = finalCropTop - finalCropY;
 
     page.setCropBox(finalCropX, finalCropY, finalCropW, finalCropH);
     page.setMediaBox(finalCropX, finalCropY, finalCropW, finalCropH);
