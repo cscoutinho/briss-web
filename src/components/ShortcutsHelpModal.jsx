@@ -1,23 +1,35 @@
 import React from 'react';
-import { X, Keyboard, Sparkles, Columns, BookOpen, Smartphone } from 'lucide-react';
+import { Keyboard, Sparkles, Columns, BookOpen, Smartphone } from 'lucide-react';
 
 export default function ShortcutsHelpModal({ isOpen, onClose }) {
   if (!isOpen) return null;
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-window help-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <div className="modal-title-wrap">
-            <Sparkles size={18} />
-            <h2>How Briss Web Works</h2>
-          </div>
-          <button className="btn-icon-sm" onClick={onClose} title="Close Help">
-            <X size={18} />
+    <div className="briss-dialog-backdrop" onClick={onClose}>
+      <div
+        className="briss-dialog help-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="help-dialog-title"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="dialog-title-bar">
+          <span id="help-dialog-title" className="help-dialog-title">
+            <Sparkles size={14} />
+            <span>How Briss Web Works</span>
+          </span>
+          <button
+            type="button"
+            className="dialog-close-x"
+            onClick={onClose}
+            title="Close Help"
+            aria-label="Close Help"
+          >
+            ✕
           </button>
         </div>
 
-        <div className="modal-body help-body">
+        <div className="dialog-content help-content">
           <div className="help-grid">
             <div className="help-card">
               <div className="help-icon-wrap">
@@ -74,9 +86,9 @@ export default function ShortcutsHelpModal({ isOpen, onClose }) {
           </div>
         </div>
 
-        <div className="modal-footer">
-          <button className="btn btn-primary" onClick={onClose}>
-            Got it, Let's Crop!
+        <div className="dialog-button-bar">
+          <button type="button" className="briss-btn btn-primary" onClick={onClose}>
+            Got it, Let&apos;s Crop!
           </button>
         </div>
       </div>
