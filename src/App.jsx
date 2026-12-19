@@ -25,6 +25,8 @@ import {
 
 import './App.css';
 
+const EMPTY_EXCLUDED_PAGES = [];
+
 export default function App() {
   // Document State
   const [pdfData, setPdfData] = useState(null);
@@ -436,7 +438,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [pdfData, selectedClusterId, selectedBoxId, clusters]);
 
-  const activeDoc = pdfData || pendingPdfData;
+  const activeDoc = pendingPdfData || pdfData;
 
   return (
     <div className="briss-app-window">
@@ -448,6 +450,7 @@ export default function App() {
         style={{ display: 'none' }}
         onChange={(e) => {
           const file = e.target.files?.[0];
+          e.target.value = '';
           if (file) handleSelectFile(file);
         }}
       />
@@ -456,6 +459,7 @@ export default function App() {
       <MenuBar
         onLoadFile={() => fileInputRef.current?.click()}
         onOpenExcludePages={() => {
+          if (!pdfData) return;
           setIsInitialLoadExclude(false);
           setIsExcludePagesOpen(true);
         }}
@@ -564,7 +568,7 @@ export default function App() {
         }}
         fileName={activeDoc?.fileName}
         numPages={activeDoc?.numPages || 0}
-        currentExcludedPages={excludedPages}
+        currentExcludedPages={isInitialLoadExclude ? EMPTY_EXCLUDED_PAGES : excludedPages}
         onApplyExcludedPages={handleApplyExcludedPages}
         isInitialLoad={isInitialLoadExclude}
       />

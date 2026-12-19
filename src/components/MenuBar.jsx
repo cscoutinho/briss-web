@@ -213,7 +213,10 @@ export default function MenuBar({
             </div>
 
             <div className="menu-divider" />
-            <div className="menu-item" onClick={() => handleItemClick(onOpenExcludePages)}>
+            <div
+              className={`menu-item ${!hasDocument ? 'disabled' : ''}`}
+              onClick={() => hasDocument && handleItemClick(onOpenExcludePages)}
+            >
               <span>Exclude Pages from Clustering...</span>
             </div>
 
