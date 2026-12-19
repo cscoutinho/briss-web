@@ -135,6 +135,8 @@ export async function loadPdf(fileOrBuffer, onProgress = () => {}) {
       batchPromises.push((async (pNum) => {
         try {
           const page = await pdfDoc.getPage(pNum);
+          // PDF.js getViewport() already applies page rotation to viewport.width and viewport.height,
+          // so pagesMeta stores true visual dimensions consumed directly by clustering.
           const viewport = page.getViewport({ scale: 1.0 });
 
           // Fast low-res visual scan

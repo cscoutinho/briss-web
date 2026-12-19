@@ -139,13 +139,13 @@ export function generateClusters(
 
   // 2. Active pages clustering
   if (mode === CLUSTERING_MODES.AUTO_BRISS) {
-    // Group active pages by physical dimensions (5pt tolerance)
+    // Group active pages by visual viewport dimensions (5pt tolerance).
+    // pagesMeta width/height already reflect page rotation via PDF.js page.getViewport({ scale: 1.0 }) in pdfEngine.js.
     const dimBuckets = new Map();
 
     activePagesMeta.forEach((meta) => {
-      const isRotated = (meta.rotation || 0) % 180 !== 0;
-      const rawW = isRotated ? meta.height : meta.width;
-      const rawH = isRotated ? meta.width : meta.height;
+      const rawW = meta.width;
+      const rawH = meta.height;
 
       const normW = Math.round(rawW / 5) * 5;
       const normH = Math.round(rawH / 5) * 5;
