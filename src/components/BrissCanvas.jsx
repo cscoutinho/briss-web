@@ -174,10 +174,33 @@ export default function BrissCanvas({
             // Aspect ratio lock
             if (aspectRatioLock && aspectRatioLock > 0) {
               const canvas = clusterCanvases[dragAction.clusterId];
-              if (canvas) {
+              if (canvas && canvas.width > 0 && canvas.height > 0) {
                 const canvasRatio = canvas.width / canvas.height;
                 const targetNormRatio = aspectRatioLock / canvasRatio;
-                newH = Math.min(1 - newY, newW / targetNormRatio);
+                const origRight = orig.x + orig.width;
+                const origBottom = orig.y + orig.height;
+
+                if (h === 'n' || h === 's') {
+                  const maxW = 1 - orig.x;
+                  const maxH = h === 'n' ? origBottom : 1 - orig.y;
+                  const minH = Math.max(MIN_SIZE, MIN_SIZE / targetNormRatio);
+                  const maxAllowedH = Math.min(maxH, maxW / targetNormRatio);
+
+                  newH = Math.min(maxAllowedH, Math.max(minH, newH));
+                  newW = newH * targetNormRatio;
+                  newX = orig.x;
+                  newY = h === 'n' ? Math.max(0, origBottom - newH) : orig.y;
+                } else {
+                  const maxW = h.includes('w') ? origRight : 1 - orig.x;
+                  const maxH = h.includes('n') ? origBottom : 1 - orig.y;
+                  const minW = Math.max(MIN_SIZE, MIN_SIZE * targetNormRatio);
+                  const maxAllowedW = Math.min(maxW, maxH * targetNormRatio);
+
+                  newW = Math.min(maxAllowedW, Math.max(minW, newW));
+                  newH = newW / targetNormRatio;
+                  newX = h.includes('w') ? Math.max(0, origRight - newW) : orig.x;
+                  newY = h.includes('n') ? Math.max(0, origBottom - newH) : orig.y;
+                }
               }
             }
           }
