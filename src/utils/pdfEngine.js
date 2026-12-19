@@ -314,26 +314,39 @@ export async function generateCompositeOverlay({
 }
 
 /**
- * Auto-detect text content boundaries with natural breathing margin (Smooth Padding)
+ * Auto-detect text content boundaries with natural breathing margin (Smooth Padding).
+ * When an optional normalized `region` ({ x, y, width, height }) is provided, scanning,
+ * empty-region fallback, and padded output bounds are all scoped to that region.
  */
-export function detectContentBounds(canvas, paddingPercent = 0.035) {
-  if (!canvas) return null;
+export function detectContentBounds(canvas, paddingPercent = 0.035, region = null) {
+  if (!canvas || !canvas.width || !canvas.height) return null;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const width = canvas.width;
   const height = canvas.height;
   const imgData = ctx.getImageData(0, 0, width, height).data;
 
-  let minX = width;
-  let minY = height;
-  let maxX = 0;
-  let maxY = 0;
+  const hasCustomRegion = Boolean(region);
+  const rx = Math.max(0, Math.min(1, region?.x ?? 0));
+  const ry = Math.max(0, Math.min(1, region?.y ?? 0));
+  const rw = Math.max(0, Math.min(1 - rx, region?.width ?? 1));
+  const rh = Math.max(0, Math.min(1 - ry, region?.height ?? 1));
+
+  const startX = Math.max(0, Math.floor(rx * width));
+  const startY = Math.max(0, Math.floor(ry * height));
+  const endX = Math.min(width, Math.ceil((rx + rw) * width));
+  const endY = Math.min(height, Math.ceil((ry + rh) * height));
+
+  let minX = endX;
+  let minY = endY;
+  let maxX = startX;
+  let maxY = startY;
   let found = false;
 
   // Threshold for detecting content vs whitespace
   const threshold = 238;
 
-  for (let y = 0; y < height; y += 2) {
-    for (let x = 0; x < width; x += 2) {
+  for (let y = startY; y < endY; y += 2) {
+    for (let x = startX; x < endX; x += 2) {
       const idx = (y * width + x) * 4;
       const r = imgData[idx];
       const g = imgData[idx + 1];
@@ -351,6 +364,14 @@ export function detectContentBounds(canvas, paddingPercent = 0.035) {
   }
 
   if (!found || maxX <= minX || maxY <= minY) {
+    if (hasCustomRegion) {
+      return {
+        x: Number(rx.toFixed(4)),
+        y: Number(ry.toFixed(4)),
+        width: Number(rw.toFixed(4)),
+        height: Number(rh.toFixed(4)),
+      };
+    }
     return {
       x: 0.08,
       y: 0.08,
@@ -359,20 +380,30 @@ export function detectContentBounds(canvas, paddingPercent = 0.035) {
     };
   }
 
-  // Add smooth natural breathing padding around text
+  // Add smooth natural breathing padding around text, clamped to the scan region
   const padX = width * paddingPercent;
   const padY = height * paddingPercent;
 
-  const boundedMinX = Math.max(0, minX - padX);
-  const boundedMinY = Math.max(0, minY - padY);
-  const boundedMaxX = Math.min(width, maxX + padX);
-  const boundedMaxY = Math.min(height, maxY + padY);
+  const boundedMinX = Math.max(startX, minX - padX);
+  const boundedMinY = Math.max(startY, minY - padY);
+  const boundedMaxX = Math.min(endX, maxX + padX);
+  const boundedMaxY = Math.min(endY, maxY + padY);
+
+  const normMinX = Math.max(rx, boundedMinX / width);
+  const normMinY = Math.max(ry, boundedMinY / height);
+  const normMaxX = Math.min(rx + rw, boundedMaxX / width);
+  const normMaxY = Math.min(ry + rh, boundedMaxY / height);
+
+  const x = Number(normMinX.toFixed(4));
+  const y = Number(normMinY.toFixed(4));
+  const right = Math.min(Number((rx + rw).toFixed(4)), Number(normMaxX.toFixed(4)));
+  const bottom = Math.min(Number((ry + rh).toFixed(4)), Number(normMaxY.toFixed(4)));
 
   return {
-    x: Number((boundedMinX / width).toFixed(4)),
-    y: Number((boundedMinY / height).toFixed(4)),
-    width: Number(((boundedMaxX - boundedMinX) / width).toFixed(4)),
-    height: Number(((boundedMaxY - boundedMinY) / height).toFixed(4)),
+    x,
+    y,
+    width: Number(Math.max(0, right - x).toFixed(4)),
+    height: Number(Math.max(0, bottom - y).toFixed(4)),
   };
 }
 
