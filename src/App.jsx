@@ -340,6 +340,33 @@ export default function App() {
     handleSelectBox(selectedClusterId, remaining[0].id);
   };
 
+  // Reset All Clusters to 1 Rectangle and sync selectedBoxId
+  const handleResetAllToOneBox = () => {
+    const resetClusters = clusters.map((c) => ({
+      ...c,
+      boxes:
+        c.boxes.length > 0
+          ? [c.boxes[0]]
+          : [
+              {
+                id: `box_${c.id}_1`,
+                name: 'Rect 1',
+                x: 0.08,
+                y: 0.08,
+                width: 0.84,
+                height: 0.84,
+              },
+            ],
+    }));
+
+    setClusters(resetClusters);
+
+    const activeCluster = selectedClusterId
+      ? resetClusters.find((c) => c.id === selectedClusterId)
+      : null;
+    setSelectedBoxId(activeCluster?.boxes[0]?.id || null);
+  };
+
   // Export PDF Handler
   const handleConfirmCrop = async (outputFileName) => {
     if (!pdfData || !pdfData.rawBytes) return;
@@ -627,16 +654,7 @@ export default function App() {
         clusters={clusters}
         pageAssignments={pageAssignments}
         onConfirmCrop={handleConfirmCrop}
-        onResetAllToOneBox={() => {
-          setClusters((prev) =>
-            prev.map((c) => ({
-              ...c,
-              boxes: c.boxes.length > 0 ? [c.boxes[0]] : [
-                { id: `box_${c.id}_1`, name: 'Rect 1', x: 0.08, y: 0.08, width: 0.84, height: 0.84 }
-              ],
-            }))
-          );
-        }}
+        onResetAllToOneBox={handleResetAllToOneBox}
         isExporting={isExporting}
         exportProgress={exportProgress}
       />

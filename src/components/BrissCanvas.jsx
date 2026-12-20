@@ -336,7 +336,10 @@ export default function BrissCanvas({
 
   const handleDeleteBox = (clusterId, boxId) => {
     const cluster = clusters.find((c) => c.id === clusterId);
-    if (!cluster || cluster.boxes.length <= 1) return;
+    if (!cluster || cluster.boxes.length <= 1) {
+      setContextMenu(null);
+      return;
+    }
     const remaining = cluster.boxes.filter((b) => b.id !== boxId);
     onUpdateClusterBoxes(clusterId, remaining);
     onSelectBox(clusterId, remaining[0].id);
@@ -556,42 +559,48 @@ export default function BrissCanvas({
       </div>
 
       {/* Right-Click Context Menu */}
-      {contextMenu && (
-        <div
-          className="briss-context-menu"
-          style={{ top: `${contextMenu.y}px`, left: `${contextMenu.x}px` }}
-          onClick={(e) => e.stopPropagation()}
-        >
+      {contextMenu && (() => {
+        const menuCluster = clusters.find((c) => c.id === contextMenu.clusterId);
+        const canDeleteBox = (menuCluster?.boxes?.length || 0) > 1;
+        return (
           <div
-            className="context-item"
-            onClick={() => {
-              onAutoSnapBox(contextMenu.clusterId, contextMenu.boxId);
-              setContextMenu(null);
-            }}
+            className="briss-context-menu"
+            style={{ top: `${contextMenu.y}px`, left: `${contextMenu.x}px` }}
+            onClick={(e) => e.stopPropagation()}
           >
-            Auto-Crop to Content
+            <div
+              className="context-item"
+              onClick={() => {
+                onAutoSnapBox(contextMenu.clusterId, contextMenu.boxId);
+                setContextMenu(null);
+              }}
+            >
+              Auto-Crop to Content
+            </div>
+            <div
+              className="context-item"
+              onClick={() => handleSplit2Col(contextMenu.clusterId, contextMenu.boxId)}
+            >
+              Split Vertically (2-Columns)
+            </div>
+            <div
+              className="context-item"
+              onClick={() => handleSplit2Row(contextMenu.clusterId, contextMenu.boxId)}
+            >
+              Split Horizontally (2-Rows)
+            </div>
+            <div className="context-sep" />
+            <div
+              className={`context-item text-danger${canDeleteBox ? '' : ' disabled'}`}
+              aria-disabled={!canDeleteBox}
+              title={canDeleteBox ? 'Delete this rectangle' : 'At least one rectangle is required'}
+              onClick={() => handleDeleteBox(contextMenu.clusterId, contextMenu.boxId)}
+            >
+              Delete Rectangle
+            </div>
           </div>
-          <div
-            className="context-item"
-            onClick={() => handleSplit2Col(contextMenu.clusterId, contextMenu.boxId)}
-          >
-            Split Vertically (2-Columns)
-          </div>
-          <div
-            className="context-item"
-            onClick={() => handleSplit2Row(contextMenu.clusterId, contextMenu.boxId)}
-          >
-            Split Horizontally (2-Rows)
-          </div>
-          <div className="context-sep" />
-          <div
-            className="context-item text-danger"
-            onClick={() => handleDeleteBox(contextMenu.clusterId, contextMenu.boxId)}
-          >
-            Delete Rectangle
-          </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
