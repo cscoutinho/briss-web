@@ -445,6 +445,12 @@
   background-color: #dc2626;
   color: #ffffff;
 }
+.context-item.disabled,
+.context-item.disabled:hover {
+  color: #94a3b8;
+  background-color: transparent;
+  cursor: not-allowed;
+}
 
 .context-sep {
   height: 1px;

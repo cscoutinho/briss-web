@@ -23,6 +23,12 @@ import {
   CLUSTERING_MODES,
 } from './utils/clustering';
 
+import {
+  getOrderedBoxes,
+  normalizeBoxOrder,
+  reorderBox,
+} from './utils/boxOrder';
+
 import './App.css';
 
 const EMPTY_EXCLUDED_PAGES = [];
@@ -107,7 +113,7 @@ export default function App() {
     setPageAssignments(initAssignments);
     setClusteringMode(CLUSTERING_MODES.AUTO_BRISS);
     setSelectedClusterId(initClusters[0]?.id || null);
-    setSelectedBoxId(initClusters[0]?.boxes[0]?.id || null);
+    setSelectedBoxId(getOrderedBoxes(initClusters[0]?.boxes)[0]?.id || null);
     setPendingPdfData(null);
     setIsInitialLoadExclude(false);
   };
@@ -125,7 +131,7 @@ export default function App() {
     setClusters(newClusters);
     setPageAssignments(newAssignments);
     setSelectedClusterId(newClusters[0]?.id || null);
-    setSelectedBoxId(newClusters[0]?.boxes[0]?.id || null);
+    setSelectedBoxId(getOrderedBoxes(newClusters[0]?.boxes)[0]?.id || null);
   };
 
   // Close Exclude Pages Dialog (cancelling initial load if pending)
@@ -208,8 +214,9 @@ export default function App() {
 
   // Update Boxes in a specific cluster
   const handleUpdateClusterBoxes = (clusterId, newBoxes) => {
+    const normalizedBoxes = normalizeBoxOrder(newBoxes);
     setClusters((prev) =>
-      prev.map((c) => (c.id === clusterId ? { ...c, boxes: newBoxes } : c))
+      prev.map((c) => (c.id === clusterId ? { ...c, boxes: normalizedBoxes } : c))
     );
   };
 
@@ -271,7 +278,8 @@ export default function App() {
     if (!selectedClusterId || !selectedBoxId) return;
     const targetCluster = clusters.find((c) => c.id === selectedClusterId);
     if (!targetCluster) return;
-    const targetBox = targetCluster.boxes.find((b) => b.id === selectedBoxId);
+    const orderedBoxes = getOrderedBoxes(targetCluster.boxes);
+    const targetBox = orderedBoxes.find((b) => b.id === selectedBoxId);
     if (!targetBox) return;
 
     const halfW = Number((targetBox.width / 2).toFixed(4));
@@ -284,7 +292,7 @@ export default function App() {
       width: halfW,
       height: targetBox.height,
     };
-    const updated = targetCluster.boxes.flatMap((b) => (b.id === selectedBoxId ? [box1, box2] : [b]));
+    const updated = orderedBoxes.flatMap((b) => (b.id === selectedBoxId ? [box1, box2] : [b]));
     handleUpdateClusterBoxes(selectedClusterId, updated);
     handleSelectBox(selectedClusterId, box1.id);
   };
@@ -294,7 +302,8 @@ export default function App() {
     if (!selectedClusterId || !selectedBoxId) return;
     const targetCluster = clusters.find((c) => c.id === selectedClusterId);
     if (!targetCluster) return;
-    const targetBox = targetCluster.boxes.find((b) => b.id === selectedBoxId);
+    const orderedBoxes = getOrderedBoxes(targetCluster.boxes);
+    const targetBox = orderedBoxes.find((b) => b.id === selectedBoxId);
     if (!targetBox) return;
 
     const halfH = Number((targetBox.height / 2).toFixed(4));
@@ -307,7 +316,7 @@ export default function App() {
       width: targetBox.width,
       height: halfH,
     };
-    const updated = targetCluster.boxes.flatMap((b) => (b.id === selectedBoxId ? [box1, box2] : [b]));
+    const updated = orderedBoxes.flatMap((b) => (b.id === selectedBoxId ? [box1, box2] : [b]));
     handleUpdateClusterBoxes(selectedClusterId, updated);
     handleSelectBox(selectedClusterId, box1.id);
   };
@@ -316,26 +325,40 @@ export default function App() {
   const handleAddNewBox = () => {
     const targetCluster = clusters.find((c) => c.id === selectedClusterId) || clusters[0];
     if (!targetCluster) return;
+    const orderedBoxes = getOrderedBoxes(targetCluster.boxes);
 
     const newBox = {
       id: `box_${Date.now()}`,
-      name: `Rect ${targetCluster.boxes.length + 1}`,
+      name: `Rect ${orderedBoxes.length + 1}`,
       x: 0.15,
       y: 0.15,
       width: 0.7,
       height: 0.7,
+      order: orderedBoxes.length,
     };
-    handleUpdateClusterBoxes(targetCluster.id, [...targetCluster.boxes, newBox]);
+    handleUpdateClusterBoxes(targetCluster.id, [...orderedBoxes, newBox]);
     handleSelectBox(targetCluster.id, newBox.id);
+  };
+
+  // Reorder Selected Box Earlier (-1) or Later (+1)
+  const handleReorderSelectedBox = (direction) => {
+    if (!selectedClusterId || !selectedBoxId) return;
+    const targetCluster = clusters.find((c) => c.id === selectedClusterId);
+    if (!targetCluster) return;
+
+    const reordered = reorderBox(targetCluster.boxes, selectedBoxId, direction);
+    if (!reordered) return;
+    handleUpdateClusterBoxes(selectedClusterId, reordered);
   };
 
   // Delete Selected Box
   const handleDeleteSelectedBox = () => {
     if (!selectedClusterId || !selectedBoxId) return;
     const targetCluster = clusters.find((c) => c.id === selectedClusterId);
-    if (!targetCluster || targetCluster.boxes.length <= 1) return;
+    const orderedBoxes = getOrderedBoxes(targetCluster?.boxes);
+    if (!targetCluster || orderedBoxes.length <= 1) return;
 
-    const remaining = targetCluster.boxes.filter((b) => b.id !== selectedBoxId);
+    const remaining = orderedBoxes.filter((b) => b.id !== selectedBoxId);
     handleUpdateClusterBoxes(selectedClusterId, remaining);
     handleSelectBox(selectedClusterId, remaining[0].id);
   };
@@ -446,11 +469,19 @@ export default function App() {
         return;
       }
 
+      if ((e.key === '[' || e.key === ']') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (!selectedClusterId || !selectedBoxId) return;
+        e.preventDefault();
+        handleReorderSelectedBox(e.key === '[' ? -1 : 1);
+        return;
+      }
+
       if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
         if (!selectedClusterId || !selectedBoxId) return;
         const targetCluster = clusters.find((c) => c.id === selectedClusterId);
         if (!targetCluster) return;
-        const box = targetCluster.boxes.find((b) => b.id === selectedBoxId);
+        const orderedBoxes = getOrderedBoxes(targetCluster.boxes);
+        const box = orderedBoxes.find((b) => b.id === selectedBoxId);
         if (!box) return;
 
         e.preventDefault();
@@ -462,7 +493,7 @@ export default function App() {
         if (e.key === 'ArrowUp') dy = -step;
         if (e.key === 'ArrowDown') dy = step;
 
-        const updated = targetCluster.boxes.map((b) => {
+        const updated = orderedBoxes.map((b) => {
           if (b.id !== selectedBoxId) return b;
           return {
             ...b,
@@ -628,14 +659,22 @@ export default function App() {
         pageAssignments={pageAssignments}
         onConfirmCrop={handleConfirmCrop}
         onResetAllToOneBox={() => {
-          setClusters((prev) =>
-            prev.map((c) => ({
+          const nextClusters = clusters.map((c) => {
+            const orderedBoxes = getOrderedBoxes(c.boxes);
+            const retainedBox = orderedBoxes.length > 0
+              ? orderedBoxes[0]
+              : { id: `box_${c.id}_1`, name: 'Rect 1', x: 0.08, y: 0.08, width: 0.84, height: 0.84 };
+            return {
               ...c,
-              boxes: c.boxes.length > 0 ? [c.boxes[0]] : [
-                { id: `box_${c.id}_1`, name: 'Rect 1', x: 0.08, y: 0.08, width: 0.84, height: 0.84 }
-              ],
-            }))
-          );
+              boxes: normalizeBoxOrder([retainedBox]),
+            };
+          });
+          setClusters(nextClusters);
+          const activeCluster = nextClusters.find((c) => c.id === selectedClusterId) || nextClusters[0];
+          if (activeCluster) {
+            setSelectedClusterId(activeCluster.id);
+            setSelectedBoxId(activeCluster.boxes[0]?.id || null);
+          }
         }}
         isExporting={isExporting}
         exportProgress={exportProgress}
