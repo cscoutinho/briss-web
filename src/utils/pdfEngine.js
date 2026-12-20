@@ -252,8 +252,8 @@ export async function generateCompositeOverlay({
 
   const firstPage = await pdfDoc.getPage(targetPages[0]);
   const viewport = firstPage.getViewport({ scale });
-  const width = Math.floor(viewport.width);
-  const height = Math.floor(viewport.height);
+  const width = Math.max(1, Math.floor(viewport.width));
+  const height = Math.max(1, Math.floor(viewport.height));
   if (typeof firstPage.cleanup === 'function') firstPage.cleanup();
 
   // Main composite canvas
@@ -279,10 +279,17 @@ export async function generateCompositeOverlay({
     try {
       const page = await pdfDoc.getPage(pageNum);
       const pageViewport = page.getViewport({ scale });
+      const pageWidth = Math.max(1, Math.floor(pageViewport.width));
+      const pageHeight = Math.max(1, Math.floor(pageViewport.height));
 
-      pageCtx.clearRect(0, 0, width, height);
+      if (pageCanvas.width !== pageWidth || pageCanvas.height !== pageHeight) {
+        pageCanvas.width = pageWidth;
+        pageCanvas.height = pageHeight;
+      }
+
+      pageCtx.clearRect(0, 0, pageWidth, pageHeight);
       pageCtx.fillStyle = '#ffffff';
-      pageCtx.fillRect(0, 0, width, height);
+      pageCtx.fillRect(0, 0, pageWidth, pageHeight);
 
       await page.render({
         canvasContext: pageCtx,
@@ -293,7 +300,7 @@ export async function generateCompositeOverlay({
       ctx.save();
       ctx.globalCompositeOperation = i === 0 ? 'source-over' : 'darken';
       ctx.globalAlpha = i === 0 ? 1.0 : opacity;
-      ctx.drawImage(pageCanvas, 0, 0, width, height);
+      ctx.drawImage(pageCanvas, 0, 0, pageWidth, pageHeight, 0, 0, width, height);
       ctx.restore();
 
       if (typeof page.cleanup === 'function') page.cleanup();
