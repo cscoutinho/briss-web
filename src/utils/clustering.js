@@ -38,10 +38,15 @@ function partitionPagesByVisualOutliers(pagesMetaList) {
       return { standard: group, wide: [], narrow: [] };
     }
 
-    const lefts = group.map((p) => p.coreLeft !== undefined ? p.coreLeft : (p.visualLeft || 0)).sort((a, b) => a - b);
-    const rights = group.map((p) => p.coreRight !== undefined ? p.coreRight : (p.visualRight || p.width)).sort((a, b) => a - b);
-    const widths = group.map((p) => p.coreWidth !== undefined ? p.coreWidth : (p.visualWidth || p.width)).sort((a, b) => a - b);
-    const n = group.length;
+    const contentPages = group.filter((p) => p.hasContent !== false);
+    if (contentPages.length < 4) {
+      return { standard: group, wide: [], narrow: [] };
+    }
+
+    const lefts = contentPages.map((p) => p.coreLeft !== undefined ? p.coreLeft : (p.visualLeft || 0)).sort((a, b) => a - b);
+    const rights = contentPages.map((p) => p.coreRight !== undefined ? p.coreRight : (p.visualRight || p.width)).sort((a, b) => a - b);
+    const widths = contentPages.map((p) => p.coreWidth !== undefined ? p.coreWidth : (p.visualWidth || p.width)).sort((a, b) => a - b);
+    const n = contentPages.length;
 
     const medLeft = lefts[Math.floor(n * 0.5)];
     const medRight = rights[Math.floor(n * 0.5)];
@@ -52,6 +57,11 @@ function partitionPagesByVisualOutliers(pagesMetaList) {
     const narrow = [];
 
     group.forEach((p) => {
+      if (p.hasContent === false) {
+        standard.push(p);
+        return;
+      }
+
       const l = p.coreLeft !== undefined ? p.coreLeft : (p.visualLeft || 0);
       const r = p.coreRight !== undefined ? p.coreRight : (p.visualRight || p.width);
       const w = p.coreWidth !== undefined ? p.coreWidth : (p.visualWidth || p.width);
