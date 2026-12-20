@@ -27,6 +27,18 @@ import './App.css';
 
 const EMPTY_EXCLUDED_PAGES = [];
 
+function destroyPdfDocument(pdfJsDoc) {
+  if (!pdfJsDoc || typeof pdfJsDoc.destroy !== 'function') return;
+  try {
+    const result = pdfJsDoc.destroy();
+    if (result && typeof result.catch === 'function') {
+      result.catch(() => {});
+    }
+  } catch {
+    // Ignore cleanup errors during PDF.js teardown
+  }
+}
+
 export default function App() {
   // Document State
   const [pdfData, setPdfData] = useState(null);
@@ -64,34 +76,44 @@ export default function App() {
   const [exportProgress, setExportProgress] = useState(0);
 
   const fileInputRef = useRef(null);
+  const pdfDataRef = useRef(null);
+  const pendingPdfDataRef = useRef(null);
+  const isMountedRef = useRef(true);
 
-  // Step 1 of Briss workflow: Pick file -> Parse metadata -> Show Exclude Pages dialog BEFORE processing
-  const handleSelectFile = useCallback(async (fileOrBuffer, customName = null, skipPreDialog = false) => {
-    try {
-      setIsLoadingDoc(true);
-      setDocError(null);
-
-      const parsed = await loadPdf(fileOrBuffer);
-      if (customName) parsed.fileName = customName;
-
-      if (skipPreDialog) {
-        commitDocumentLoad(parsed, []);
-      } else {
-        // Open the Classic Briss Exclude Pages Dialog before rendering clusters
-        setPendingPdfData(parsed);
-        setIsInitialLoadExclude(true);
-        setIsExcludePagesOpen(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      const activePdfJsDoc = pdfDataRef.current?.pdfJsDoc;
+      const pendingPdfJsDoc = pendingPdfDataRef.current?.pdfJsDoc;
+      pdfDataRef.current = null;
+      pendingPdfDataRef.current = null;
+      destroyPdfDocument(activePdfJsDoc);
+      if (pendingPdfJsDoc && pendingPdfJsDoc !== activePdfJsDoc) {
+        destroyPdfDocument(pendingPdfJsDoc);
       }
-    } catch (err) {
-      console.error('Failed to load PDF:', err);
-      setDocError(err.message || 'Failed to open PDF document');
-    } finally {
-      setIsLoadingDoc(false);
-    }
+    };
   }, []);
 
   // Step 2 of Briss workflow: User confirms excluded pages -> Generate clusters & render overlays
-  const commitDocumentLoad = (parsed, exPages) => {
+  const commitDocumentLoad = useCallback((parsed, exPages) => {
+    const prevPdfJsDoc = pdfDataRef.current?.pdfJsDoc;
+    const prevPendingPdfJsDoc = pendingPdfDataRef.current?.pdfJsDoc;
+
+    if (prevPdfJsDoc && prevPdfJsDoc !== parsed?.pdfJsDoc) {
+      destroyPdfDocument(prevPdfJsDoc);
+    }
+    if (
+      prevPendingPdfJsDoc &&
+      prevPendingPdfJsDoc !== parsed?.pdfJsDoc &&
+      prevPendingPdfJsDoc !== prevPdfJsDoc
+    ) {
+      destroyPdfDocument(prevPendingPdfJsDoc);
+    }
+
+    pdfDataRef.current = parsed;
+    pendingPdfDataRef.current = null;
+
     setClusterCanvases({});
     setPdfData(parsed);
     setExcludedPages(exPages);
@@ -110,7 +132,50 @@ export default function App() {
     setSelectedBoxId(initClusters[0]?.boxes[0]?.id || null);
     setPendingPdfData(null);
     setIsInitialLoadExclude(false);
-  };
+  }, []);
+
+  // Step 1 of Briss workflow: Pick file -> Parse metadata -> Show Exclude Pages dialog BEFORE processing
+  const handleSelectFile = useCallback(async (fileOrBuffer, customName = null, skipPreDialog = false) => {
+    try {
+      setIsLoadingDoc(true);
+      setDocError(null);
+
+      const parsed = await loadPdf(fileOrBuffer);
+      if (!isMountedRef.current) {
+        destroyPdfDocument(parsed?.pdfJsDoc);
+        return;
+      }
+
+      if (customName) parsed.fileName = customName;
+
+      if (skipPreDialog) {
+        commitDocumentLoad(parsed, []);
+      } else {
+        // Open the Classic Briss Exclude Pages Dialog before rendering clusters
+        const prevPendingPdfJsDoc = pendingPdfDataRef.current?.pdfJsDoc;
+        if (
+          prevPendingPdfJsDoc &&
+          prevPendingPdfJsDoc !== parsed?.pdfJsDoc &&
+          prevPendingPdfJsDoc !== pdfDataRef.current?.pdfJsDoc
+        ) {
+          destroyPdfDocument(prevPendingPdfJsDoc);
+        }
+        pendingPdfDataRef.current = parsed;
+        setPendingPdfData(parsed);
+        setIsInitialLoadExclude(true);
+        setIsExcludePagesOpen(true);
+      }
+    } catch (err) {
+      console.error('Failed to load PDF:', err);
+      if (isMountedRef.current) {
+        setDocError(err.message || 'Failed to open PDF document');
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsLoadingDoc(false);
+      }
+    }
+  }, [commitDocumentLoad]);
 
   // Re-cluster when mode or excludedPages change
   const handleRecluster = (mode, exPages) => {
@@ -131,17 +196,23 @@ export default function App() {
   // Close Exclude Pages Dialog (cancelling initial load if pending)
   const handleCloseExcludePages = useCallback(() => {
     setIsExcludePagesOpen(false);
-    if (isInitialLoadExclude && pendingPdfData) {
+    const pending = pendingPdfDataRef.current;
+    if (isInitialLoadExclude && pending) {
       // User cancelled initial load
+      pendingPdfDataRef.current = null;
       setPendingPdfData(null);
       setIsInitialLoadExclude(false);
+      if (pending.pdfJsDoc !== pdfDataRef.current?.pdfJsDoc) {
+        destroyPdfDocument(pending.pdfJsDoc);
+      }
     }
-  }, [isInitialLoadExclude, pendingPdfData]);
+  }, [isInitialLoadExclude]);
 
   // Apply Excluded Pages (from Pre-Load Dialog or Menu Bar)
   const handleApplyExcludedPages = (pages) => {
-    if (isInitialLoadExclude && pendingPdfData) {
-      commitDocumentLoad(pendingPdfData, pages);
+    const pending = pendingPdfDataRef.current;
+    if (isInitialLoadExclude && pending) {
+      commitDocumentLoad(pending, pages);
     } else {
       setExcludedPages(pages);
       handleRecluster(clusteringMode, pages);
@@ -408,6 +479,12 @@ export default function App() {
         return;
       }
 
+      if (e.key === 'Escape' && docError) {
+        e.preventDefault();
+        setDocError(null);
+        return;
+      }
+
       if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
@@ -487,6 +564,7 @@ export default function App() {
     isHelpOpen,
     isExcludePagesOpen,
     isExporting,
+    docError,
     handleCloseExcludePages,
   ]);
 
@@ -556,17 +634,33 @@ export default function App() {
 
       {/* Main Workspace with Side-by-Side Clusters */}
       <main className="briss-workspace-area">
+        {docError && pdfData && !isLoadingDoc && (
+          <div className="briss-error-banner" role="alert">
+            <span className="briss-error-banner-message">
+              Error opening file: {docError}
+            </span>
+            <div className="briss-error-banner-actions">
+              <button
+                type="button"
+                className="briss-btn"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                Choose Another PDF File
+              </button>
+              <button
+                type="button"
+                className="briss-btn briss-error-dismiss-btn"
+                onClick={() => setDocError(null)}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
         {isLoadingDoc ? (
           <div className="briss-center-notice">
             <div className="briss-spinner" />
             <p>Loading document metadata...</p>
-          </div>
-        ) : docError ? (
-          <div className="briss-center-notice error">
-            <p>Error opening file: {docError}</p>
-            <button className="briss-btn" onClick={() => fileInputRef.current?.click()}>
-              Choose Another PDF File
-            </button>
           </div>
         ) : pdfData ? (
           <BrissCanvas
@@ -582,6 +676,26 @@ export default function App() {
             isLoadingOverlay={isLoadingOverlay}
             overlayProgress={overlayProgress}
           />
+        ) : docError ? (
+          <div className="briss-center-notice error" role="alert">
+            <p>Error opening file: {docError}</p>
+            <div className="briss-center-notice-actions">
+              <button
+                type="button"
+                className="briss-btn"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                Choose Another PDF File
+              </button>
+              <button
+                type="button"
+                className="briss-btn"
+                onClick={() => setDocError(null)}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
         ) : (
           <div className="briss-center-notice">
             <p>No document loaded. Use <strong>File → Load File</strong> or click below to start.</p>
