@@ -229,13 +229,16 @@
   padding: 24px;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  min-width: 100%;
+  width: fit-content;
   min-height: 100%;
 }
 
 .briss-loading-banner {
   position: fixed;
   top: 70px;
+  left: 50%;
+  transform: translateX(-50%);
   background-color: #1e293b;
   color: #ffffff;
   padding: 6px 16px;
@@ -248,9 +251,8 @@
 .briss-clusters-container {
   display: flex;
   align-items: flex-start;
-  justify-content: center;
   gap: 32px;
-  transition: transform 50ms ease-out;
+  margin: 0 auto;
   padding-bottom: 60px;
 }
 
@@ -259,6 +261,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 .briss-cluster-header {
@@ -846,8 +849,6 @@
   background-color: #2e3440;
   overflow: auto;
   display: flex;
-  align-items: center;
-  justify-content: center;
   position: relative;
   padding: 20px;
 }
@@ -855,6 +856,8 @@
 .preview-loading-tag {
   position: absolute;
   top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
   background-color: rgba(30, 41, 59, 0.9);
   color: #ffffff;
   padding: 4px 12px;
@@ -871,14 +874,15 @@
   background-color: #ffffff;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
   border: 1px solid #4c566a;
-  transition: transform 100ms ease-out;
   display: flex;
+  margin: auto;
+  flex-shrink: 0;
 }
 
 .briss-preview-canvas {
   display: block;
-  max-width: 100%;
-  max-height: 100%;
+  width: 100%;
+  height: 100%;
 }
 
 .preview-button-bar {
