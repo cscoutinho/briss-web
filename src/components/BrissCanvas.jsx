@@ -1,6 +1,11 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { getOrderedBoxes, normalizeBoxOrder, reorderBox } from '../utils/boxOrder';
+import {
+  getTargetNormRatio,
+  computeLockedCornerResize,
+  computeDrawnRectBounds,
+} from '../utils/aspectRatio';
 
 export default function BrissCanvas({
   clusters,
@@ -176,9 +181,8 @@ export default function BrissCanvas({
             // Aspect ratio lock
             if (aspectRatioLock && aspectRatioLock > 0) {
               const canvas = clusterCanvases[dragAction.clusterId];
-              if (canvas && canvas.width > 0 && canvas.height > 0) {
-                const canvasRatio = canvas.width / canvas.height;
-                const targetNormRatio = aspectRatioLock / canvasRatio;
+              const targetNormRatio = getTargetNormRatio(aspectRatioLock, canvas);
+              if (targetNormRatio) {
                 const origRight = orig.x + orig.width;
                 const origBottom = orig.y + orig.height;
 
@@ -192,16 +196,30 @@ export default function BrissCanvas({
                   newW = newH * targetNormRatio;
                   newX = orig.x;
                   newY = h === 'n' ? Math.max(0, origBottom - newH) : orig.y;
-                } else {
-                  const maxW = h.includes('w') ? origRight : 1 - orig.x;
-                  const maxH = h.includes('n') ? origBottom : 1 - orig.y;
+                } else if (h === 'e' || h === 'w') {
+                  const maxW = h === 'w' ? origRight : 1 - orig.x;
+                  const maxH = 1 - orig.y;
                   const minW = Math.max(MIN_SIZE, MIN_SIZE * targetNormRatio);
                   const maxAllowedW = Math.min(maxW, maxH * targetNormRatio);
 
                   newW = Math.min(maxAllowedW, Math.max(minW, newW));
                   newH = newW / targetNormRatio;
-                  newX = h.includes('w') ? Math.max(0, origRight - newW) : orig.x;
-                  newY = h.includes('n') ? Math.max(0, origBottom - newH) : orig.y;
+                  newX = h === 'w' ? Math.max(0, origRight - newW) : orig.x;
+                  newY = orig.y;
+                } else {
+                  const cornerBounds = computeLockedCornerResize({
+                    origBox: orig,
+                    handle: h,
+                    dx,
+                    dy,
+                    aspectRatioLock,
+                    canvas,
+                    minSize: MIN_SIZE,
+                  });
+                  newX = cornerBounds.x;
+                  newY = cornerBounds.y;
+                  newW = cornerBounds.width;
+                  newH = cornerBounds.height;
                 }
               }
             }
@@ -224,10 +242,14 @@ export default function BrissCanvas({
       // Finish Drawing
       if (drawingClusterId && drawingRect) {
         if (drawingRect.pointerId !== undefined && e.pointerId !== drawingRect.pointerId) return;
-        const x = Math.min(drawingRect.startX, drawingRect.currentX);
-        const y = Math.min(drawingRect.startY, drawingRect.currentY);
-        const w = Math.abs(drawingRect.currentX - drawingRect.startX);
-        const h = Math.abs(drawingRect.currentY - drawingRect.startY);
+        const { x, y, width: w, height: h } = computeDrawnRectBounds({
+          startX: drawingRect.startX,
+          startY: drawingRect.startY,
+          currentX: drawingRect.currentX,
+          currentY: drawingRect.currentY,
+          aspectRatioLock,
+          canvas: clusterCanvases[drawingClusterId],
+        });
 
         if (w > 0.03 && h > 0.03) {
           const targetCluster = clusters.find((c) => c.id === drawingClusterId);
@@ -557,17 +579,27 @@ export default function BrissCanvas({
                 })}
 
                 {/* Active Drawing Preview */}
-                {drawingClusterId === cluster.id && drawingRect && (
-                  <div
-                    className="briss-crop-rect-preview"
-                    style={{
-                      left: `${Math.min(drawingRect.startX, drawingRect.currentX) * 100}%`,
-                      top: `${Math.min(drawingRect.startY, drawingRect.currentY) * 100}%`,
-                      width: `${Math.abs(drawingRect.currentX - drawingRect.startX) * 100}%`,
-                      height: `${Math.abs(drawingRect.currentY - drawingRect.startY) * 100}%`,
-                    }}
-                  />
-                )}
+                {drawingClusterId === cluster.id && drawingRect && (() => {
+                  const previewBounds = computeDrawnRectBounds({
+                    startX: drawingRect.startX,
+                    startY: drawingRect.startY,
+                    currentX: drawingRect.currentX,
+                    currentY: drawingRect.currentY,
+                    aspectRatioLock,
+                    canvas,
+                  });
+                  return (
+                    <div
+                      className="briss-crop-rect-preview"
+                      style={{
+                        left: `${previewBounds.x * 100}%`,
+                        top: `${previewBounds.y * 100}%`,
+                        width: `${previewBounds.width * 100}%`,
+                        height: `${previewBounds.height * 100}%`,
+                      }}
+                    />
+                  );
+                })()}
               </div>
             </div>
           );

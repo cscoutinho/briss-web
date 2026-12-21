@@ -29,6 +29,8 @@ import {
   reorderBox,
 } from './utils/boxOrder';
 
+import { computeDefaultBoxBounds } from './utils/aspectRatio';
+
 import './App.css';
 
 const EMPTY_EXCLUDED_PAGES = [];
@@ -397,14 +399,15 @@ export default function App() {
     const targetCluster = clusters.find((c) => c.id === selectedClusterId) || clusters[0];
     if (!targetCluster) return;
     const orderedBoxes = getOrderedBoxes(targetCluster.boxes);
+    const defaultBounds = computeDefaultBoxBounds({
+      aspectRatioLock,
+      canvas: clusterCanvases[targetCluster.id],
+    });
 
     const newBox = {
       id: `box_${Date.now()}`,
       name: `Rect ${orderedBoxes.length + 1}`,
-      x: 0.15,
-      y: 0.15,
-      width: 0.7,
-      height: 0.7,
+      ...defaultBounds,
       order: orderedBoxes.length,
     };
     handleUpdateClusterBoxes(targetCluster.id, [...orderedBoxes, newBox]);
