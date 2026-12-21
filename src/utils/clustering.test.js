@@ -186,6 +186,220 @@ describe('generateClusters - visual dimension bucketing', () => {
   });
 });
 
+function makeBodyPage(pageNumber, overrides = {}) {
+  return {
+    pageNumber,
+    width: 595,
+    height: 842,
+    rotation: 0,
+    hasContent: true,
+    visualLeft: 90,
+    visualRight: 470,
+    visualWidth: 380,
+    coreLeft: 90,
+    coreRight: 470,
+    coreWidth: 380,
+    ...overrides,
+  };
+}
+
+function makeBlankPage(pageNumber, width = 595, height = 842) {
+  return {
+    pageNumber,
+    width,
+    height,
+    rotation: 0,
+    hasContent: false,
+    visualLeft: 0,
+    visualRight: width,
+    visualWidth: width,
+    coreLeft: 0,
+    coreRight: width,
+    coreWidth: width,
+  };
+}
+
+describe('generateClusters - blank page outlier exclusion', () => {
+  it('keeps a blank page in its normal odd body cluster in an 8-page PDF', () => {
+    const pagesMeta = [
+      makeBodyPage(1),
+      makeBodyPage(2),
+      makeBlankPage(3),
+      makeBodyPage(4),
+      makeBodyPage(5),
+      makeBodyPage(6),
+      makeBodyPage(7),
+      makeBodyPage(8),
+    ];
+
+    const { clusters, pageAssignments } = generateClusters(
+      pagesMeta.length,
+      pagesMeta,
+      CLUSTERING_MODES.AUTO_BRISS
+    );
+
+    const wideClusters = clusters.filter((c) => c.outlierType === 'wide');
+    const narrowClusters = clusters.filter((c) => c.outlierType === 'narrow');
+    const oddCluster = clusters.find((c) => c.name.includes('Odd Pages'));
+    const evenCluster = clusters.find((c) => c.name.includes('Even Pages'));
+
+    assert.equal(wideClusters.length, 0);
+    assert.equal(narrowClusters.length, 0);
+    assert.deepEqual(oddCluster.pages, [1, 3, 5, 7]);
+    assert.deepEqual(evenCluster.pages, [2, 4, 6, 8]);
+    assert.equal(pageAssignments[3], oddCluster.id);
+  });
+
+  it('prevents multiple blank odd pages from skewing parity medians in a 10-page PDF', () => {
+    const pagesMeta = [
+      makeBlankPage(1),
+      makeBodyPage(2),
+      makeBlankPage(3),
+      makeBodyPage(4),
+      makeBlankPage(5),
+      makeBodyPage(6),
+      makeBodyPage(7),
+      makeBodyPage(8),
+      makeBodyPage(9),
+      makeBodyPage(10),
+    ];
+
+    const { clusters, pageAssignments } = generateClusters(
+      pagesMeta.length,
+      pagesMeta,
+      CLUSTERING_MODES.AUTO_BRISS
+    );
+
+    const wideClusters = clusters.filter((c) => c.outlierType === 'wide');
+    const narrowClusters = clusters.filter((c) => c.outlierType === 'narrow');
+    const oddCluster = clusters.find((c) => c.name.includes('Odd Pages'));
+    const evenCluster = clusters.find((c) => c.name.includes('Even Pages'));
+
+    assert.equal(wideClusters.length, 0);
+    assert.equal(narrowClusters.length, 0);
+    assert.deepEqual(oddCluster.pages, [1, 3, 5, 7, 9]);
+    assert.deepEqual(evenCluster.pages, [2, 4, 6, 8, 10]);
+    assert.equal(pageAssignments[7], oddCluster.id);
+    assert.equal(pageAssignments[9], oddCluster.id);
+  });
+
+  it('handles all-blank parity groups without creating outlier clusters', () => {
+    const pagesMeta = [
+      makeBlankPage(1),
+      makeBlankPage(2),
+      makeBlankPage(3),
+      makeBlankPage(4),
+      makeBlankPage(5),
+      makeBlankPage(6),
+      makeBlankPage(7),
+      makeBlankPage(8),
+    ];
+
+    const { clusters } = generateClusters(
+      pagesMeta.length,
+      pagesMeta,
+      CLUSTERING_MODES.AUTO_BRISS
+    );
+
+    assert.equal(clusters.filter((c) => c.isOutlier).length, 0);
+    const oddCluster = clusters.find((c) => c.name.includes('Odd Pages'));
+    const evenCluster = clusters.find((c) => c.name.includes('Even Pages'));
+    assert.deepEqual(oddCluster.pages, [1, 3, 5, 7]);
+    assert.deepEqual(evenCluster.pages, [2, 4, 6, 8]);
+  });
+
+  it('keeps blank pages in standard body while still isolating genuine wide and narrow outliers', () => {
+    const pagesMeta = [
+      makeBodyPage(1),
+      makeBodyPage(2),
+      makeBlankPage(3),
+      makeBodyPage(4),
+      makeBodyPage(5),
+      makeBodyPage(6),
+      makeBodyPage(7),
+      makeBodyPage(8),
+      makeBodyPage(9, {
+        visualLeft: 30,
+        visualRight: 565,
+        visualWidth: 535,
+        coreLeft: 30,
+        coreRight: 565,
+        coreWidth: 535,
+      }),
+      makeBodyPage(10),
+      makeBodyPage(11, {
+        visualLeft: 180,
+        visualRight: 380,
+        visualWidth: 200,
+        coreLeft: 180,
+        coreRight: 380,
+        coreWidth: 200,
+      }),
+      makeBlankPage(12),
+    ];
+
+    const { clusters, pageAssignments } = generateClusters(
+      pagesMeta.length,
+      pagesMeta,
+      CLUSTERING_MODES.AUTO_BRISS
+    );
+
+    const wideCluster = clusters.find((c) => c.outlierType === 'wide');
+    const narrowCluster = clusters.find((c) => c.outlierType === 'narrow');
+    const oddCluster = clusters.find((c) => c.name.includes('Odd Pages'));
+    const evenCluster = clusters.find((c) => c.name.includes('Even Pages'));
+
+    assert.ok(wideCluster);
+    assert.ok(narrowCluster);
+    assert.deepEqual(wideCluster.pages, [9]);
+    assert.deepEqual(narrowCluster.pages, [11]);
+    assert.deepEqual(oddCluster.pages, [1, 3, 5, 7]);
+    assert.deepEqual(evenCluster.pages, [2, 4, 6, 8, 10, 12]);
+    assert.equal(pageAssignments[3], oddCluster.id);
+    assert.equal(pageAssignments[12], evenCluster.id);
+    assert.equal(pageAssignments[9], wideCluster.id);
+    assert.equal(pageAssignments[11], narrowCluster.id);
+  });
+
+  it('keeps pages with omitted hasContent eligible for outlier detection', () => {
+    const makeFallbackPage = (pageNumber, overrides = {}) => {
+      const page = makeBodyPage(pageNumber, overrides);
+      delete page.hasContent;
+      return page;
+    };
+
+    const pagesMeta = [
+      makeFallbackPage(1),
+      makeFallbackPage(2),
+      makeFallbackPage(3),
+      makeFallbackPage(4),
+      makeFallbackPage(5),
+      makeFallbackPage(6),
+      makeFallbackPage(7, {
+        visualLeft: 30,
+        visualRight: 565,
+        visualWidth: 535,
+        coreLeft: 30,
+        coreRight: 565,
+        coreWidth: 535,
+      }),
+      makeFallbackPage(8),
+    ];
+
+    const { clusters } = generateClusters(
+      pagesMeta.length,
+      pagesMeta,
+      CLUSTERING_MODES.AUTO_BRISS
+    );
+
+    const wideCluster = clusters.find((c) => c.outlierType === 'wide');
+    const oddCluster = clusters.find((c) => c.name.includes('Odd Pages'));
+    assert.ok(wideCluster);
+    assert.deepEqual(wideCluster.pages, [7]);
+    assert.deepEqual(oddCluster.pages, [1, 3, 5]);
+  });
+});
+
 describe('parsePageRangeInput and parsePageRangeString', () => {
   it('parses comma, semicolon, space, and hyphen-spaced delimiters cleanly', () => {
     assert.deepEqual(parsePageRangeInput('1, 2, 5-7', 10), {
