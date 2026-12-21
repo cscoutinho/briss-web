@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { parsePageRangeString } from '../utils/clustering';
+import { parsePageRangeInput } from '../utils/clustering';
 
 export default function ExcludePagesDialog({
   isOpen,
@@ -11,10 +11,12 @@ export default function ExcludePagesDialog({
   isInitialLoad = false,
 }) {
   const [inputVal, setInputVal] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
     if (isOpen) {
       setInputVal((currentExcludedPages || []).join(', '));
+      setErrorMsg('');
     }
   }, [isOpen, currentExcludedPages]);
 
@@ -22,7 +24,16 @@ export default function ExcludePagesDialog({
 
   const handleApply = (e) => {
     if (e) e.preventDefault();
-    const pages = parsePageRangeString(inputVal, numPages);
+    const { pages, invalidTokens } = parsePageRangeInput(inputVal, numPages);
+    if (invalidTokens.length > 0) {
+      const tokenList = invalidTokens.map((token) => `"${token}"`).join(', ');
+      const boundsText = numPages > 0 ? `1..${numPages}` : 'valid page bounds';
+      setErrorMsg(
+        `Invalid page ${invalidTokens.length === 1 ? 'entry' : 'entries'}: ${tokenList}. Enter page numbers or ranges within ${boundsText} (e.g. 1, 2, 5-7).`
+      );
+      return;
+    }
+    setErrorMsg('');
     onApplyExcludedPages(pages);
   };
 
@@ -48,15 +59,26 @@ export default function ExcludePagesDialog({
             </p>
 
             <div className="dialog-row">
-              <label>Pages to Exclude (e.g. 1, 2, 5-7):</label>
+              <label htmlFor="exclude-pages-input">Pages to Exclude (e.g. 1, 2, 5-7):</label>
               <input
+                id="exclude-pages-input"
                 type="text"
-                className="dialog-input"
+                className={`dialog-input${errorMsg ? ' dialog-input-error' : ''}`}
                 value={inputVal}
-                onChange={(e) => setInputVal(e.target.value)}
+                onChange={(e) => {
+                  setInputVal(e.target.value);
+                  if (errorMsg) setErrorMsg('');
+                }}
                 placeholder="e.g. 1, 2 (or leave empty for none)"
+                aria-invalid={Boolean(errorMsg)}
+                aria-describedby={errorMsg ? 'exclude-pages-error' : undefined}
                 autoFocus
               />
+              {errorMsg && (
+                <p id="exclude-pages-error" className="dialog-error-text" role="alert">
+                  {errorMsg}
+                </p>
+              )}
             </div>
 
             <div className="dialog-info-box">
