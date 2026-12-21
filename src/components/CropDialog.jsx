@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { RotateCcw, AlertTriangle } from 'lucide-react';
+import { RotateCcw, AlertTriangle, Lock } from 'lucide-react';
 
 function buildDefaultOutputName(fileName) {
   const normalized = (fileName || '').trim() || 'document.pdf';
@@ -18,6 +18,7 @@ export default function CropDialog({
   onResetAllToOneBox,
   isExporting,
   exportProgress,
+  isEncrypted = false,
 }) {
   const [outputName, setOutputName] = useState(() => buildDefaultOutputName(fileName));
 
@@ -66,6 +67,17 @@ export default function CropDialog({
               disabled={isExporting}
             />
           </div>
+
+          {isEncrypted && (
+            <div className="dialog-encrypted-warning" role="alert">
+              <div className="warn-icon-row">
+                <Lock size={14} className="text-warning" />
+                <span>
+                  <strong>Permissions-protected PDF:</strong> This file is encrypted and will be exported as high-resolution rasterized pages so it opens cleanly without corruption. Text selection will not be preserved in the exported copy.
+                </span>
+              </div>
+            </div>
+          )}
 
           {/* Cluster Slicing Breakdown Table */}
           <div className="dialog-info-box">

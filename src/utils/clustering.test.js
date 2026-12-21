@@ -1,6 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateClusters, CLUSTERING_MODES } from './clustering.js';
+import {
+  generateClusters,
+  CLUSTERING_MODES,
+  parsePageRangeInput,
+  parsePageRangeString,
+} from './clustering.js';
 
 describe('generateClusters - visual dimension bucketing', () => {
   it('separates portrait (0°) and rotated landscape (90° and 270°) pages into distinct dimension buckets', () => {
@@ -392,5 +397,111 @@ describe('generateClusters - blank page outlier exclusion', () => {
     assert.ok(wideCluster);
     assert.deepEqual(wideCluster.pages, [7]);
     assert.deepEqual(oddCluster.pages, [1, 3, 5]);
+  });
+});
+
+describe('parsePageRangeInput and parsePageRangeString', () => {
+  it('parses comma, semicolon, space, and hyphen-spaced delimiters cleanly', () => {
+    assert.deepEqual(parsePageRangeInput('1, 2, 5-7', 10), {
+      pages: [1, 2, 5, 6, 7],
+      invalidTokens: [],
+    });
+    assert.deepEqual(parsePageRangeInput('1 2 3', 10), {
+      pages: [1, 2, 3],
+      invalidTokens: [],
+    });
+    assert.deepEqual(parsePageRangeInput('1; 2; 3', 10), {
+      pages: [1, 2, 3],
+      invalidTokens: [],
+    });
+    assert.deepEqual(parsePageRangeInput('1-3 5-7', 10), {
+      pages: [1, 2, 3, 5, 6, 7],
+      invalidTokens: [],
+    });
+    assert.deepEqual(parsePageRangeInput('1 - 3; 5 - 7, 9', 10), {
+      pages: [1, 2, 3, 5, 6, 7, 9],
+      invalidTokens: [],
+    });
+  });
+
+  it('expands reversed valid in-bounds ranges', () => {
+    assert.deepEqual(parsePageRangeInput('5-3', 10), {
+      pages: [3, 4, 5],
+      invalidTokens: [],
+    });
+    assert.deepEqual(parsePageRangeInput('8 - 6, 2', 10), {
+      pages: [2, 6, 7, 8],
+      invalidTokens: [],
+    });
+  });
+
+  it('treats empty or whitespace-only input as valid with no pages', () => {
+    assert.deepEqual(parsePageRangeInput('', 10), {
+      pages: [],
+      invalidTokens: [],
+    });
+    assert.deepEqual(parsePageRangeInput('   \t\n  ', 10), {
+      pages: [],
+      invalidTokens: [],
+    });
+    assert.deepEqual(parsePageRangeInput('', 0), {
+      pages: [],
+      invalidTokens: [],
+    });
+  });
+
+  it('rejects malformed and out-of-range tokens strictly without clamping', () => {
+    assert.deepEqual(parsePageRangeInput('1-3-5', 10), {
+      pages: [],
+      invalidTokens: ['1-3-5'],
+    });
+    assert.deepEqual(parsePageRangeInput('1abc', 10), {
+      pages: [],
+      invalidTokens: ['1abc'],
+    });
+    assert.deepEqual(parsePageRangeInput('2-5xyz', 10), {
+      pages: [],
+      invalidTokens: ['2-5xyz'],
+    });
+    assert.deepEqual(parsePageRangeInput('0-3', 10), {
+      pages: [],
+      invalidTokens: ['0-3'],
+    });
+    assert.deepEqual(parsePageRangeInput('abc', 10), {
+      pages: [],
+      invalidTokens: ['abc'],
+    });
+    assert.deepEqual(parsePageRangeInput('5-15', 10), {
+      pages: [],
+      invalidTokens: ['5-15'],
+    });
+    assert.deepEqual(parsePageRangeInput('0, 11, -3, 4-', 10), {
+      pages: [],
+      invalidTokens: ['0', '11', '-3', '4-'],
+    });
+  });
+
+  it('returns valid pages alongside invalid tokens for mixed input', () => {
+    assert.deepEqual(parsePageRangeInput('1, 3-4, 5-15, abc', 10), {
+      pages: [1, 3, 4],
+      invalidTokens: ['5-15', 'abc'],
+    });
+  });
+
+  it('rejects any numeric token when maxPages <= 0', () => {
+    assert.deepEqual(parsePageRangeInput('1, 2-3', 0), {
+      pages: [],
+      invalidTokens: ['1', '2-3'],
+    });
+    assert.deepEqual(parsePageRangeInput('1', -5), {
+      pages: [],
+      invalidTokens: ['1'],
+    });
+  });
+
+  it('parsePageRangeString delegates to parsePageRangeInput and returns sorted number[]', () => {
+    assert.deepEqual(parsePageRangeString('5-3 1; 2', 10), [1, 2, 3, 4, 5]);
+    assert.deepEqual(parsePageRangeString('1, 5-15, abc', 10), [1]);
+    assert.deepEqual(parsePageRangeString('', 10), []);
   });
 });

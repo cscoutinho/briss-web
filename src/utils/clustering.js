@@ -139,6 +139,7 @@ export function generateClusters(
           y: 0.0,
           width: 1.0,
           height: 1.0,
+          order: 0,
         },
       ],
     });
@@ -203,6 +204,7 @@ export function generateClusters(
               y: 0.04,
               width: 0.92,
               height: 0.92,
+              order: 0,
             },
           ],
         });
@@ -231,6 +233,7 @@ export function generateClusters(
               y: 0.15,
               width: 0.70,
               height: 0.70,
+              order: 0,
             },
           ],
         });
@@ -257,6 +260,7 @@ export function generateClusters(
               y: 0.08,
               width: 0.84,
               height: 0.84,
+              order: 0,
             },
           ],
         });
@@ -283,6 +287,7 @@ export function generateClusters(
               y: 0.08,
               width: 0.84,
               height: 0.84,
+              order: 0,
             },
           ],
         });
@@ -307,6 +312,7 @@ export function generateClusters(
             y: 0.08,
             width: 0.84,
             height: 0.84,
+            order: 0,
           },
         ],
       });
@@ -342,32 +348,61 @@ export function formatPageRanges(pages) {
 }
 
 /**
- * Parse string range (e.g. "1-3, 5, 7-10") into array of page numbers
+ * Parse string range (e.g. "1-3, 5, 7-10", "1 2 3", "1; 2; 3") into sorted valid
+ * page numbers and a list of rejected tokens.
  */
-export function parsePageRangeString(rangeStr, maxPages) {
-  if (!rangeStr || !rangeStr.trim()) return [];
-  const parts = rangeStr.split(',').map((s) => s.trim()).filter(Boolean);
-  const pageSet = new Set();
+export function parsePageRangeInput(rangeStr, maxPages) {
+  if (typeof rangeStr !== 'string' || !rangeStr.trim()) {
+    return { pages: [], invalidTokens: [] };
+  }
 
-  parts.forEach((part) => {
-    if (part.includes('-')) {
-      const [startStr, endStr] = part.split('-');
-      const start = parseInt(startStr, 10);
-      const end = parseInt(endStr, 10);
-      if (!isNaN(start) && !isNaN(end)) {
-        const from = Math.max(1, Math.min(start, end));
-        const to = Math.min(maxPages, Math.max(start, end));
+  const normalized = rangeStr.trim().replace(/\s*-\s*/g, '-');
+  const tokens = normalized.split(/[\s,;]+/).filter(Boolean);
+  const pageSet = new Set();
+  const invalidTokens = [];
+  const hasValidMax = Number.isFinite(maxPages) && maxPages >= 1;
+
+  for (const token of tokens) {
+    if (/^\d+$/.test(token)) {
+      const p = Number(token);
+      if (hasValidMax && p >= 1 && p <= maxPages) {
+        pageSet.add(p);
+      } else {
+        invalidTokens.push(token);
+      }
+    } else if (/^\d+-\d+$/.test(token)) {
+      const [startStr, endStr] = token.split('-');
+      const start = Number(startStr);
+      const end = Number(endStr);
+      if (
+        hasValidMax &&
+        start >= 1 &&
+        end >= 1 &&
+        start <= maxPages &&
+        end <= maxPages
+      ) {
+        const from = Math.min(start, end);
+        const to = Math.max(start, end);
         for (let p = from; p <= to; p++) {
           pageSet.add(p);
         }
+      } else {
+        invalidTokens.push(token);
       }
     } else {
-      const p = parseInt(part, 10);
-      if (!isNaN(p) && p >= 1 && p <= maxPages) {
-        pageSet.add(p);
-      }
+      invalidTokens.push(token);
     }
-  });
+  }
 
-  return Array.from(pageSet).sort((a, b) => a - b);
+  return {
+    pages: Array.from(pageSet).sort((a, b) => a - b),
+    invalidTokens,
+  };
+}
+
+/**
+ * Parse string range (e.g. "1-3, 5, 7-10") into array of page numbers
+ */
+export function parsePageRangeString(rangeStr, maxPages) {
+  return parsePageRangeInput(rangeStr, maxPages).pages;
 }

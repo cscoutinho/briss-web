@@ -77,6 +77,7 @@ export default function ShortcutsHelpModal({ isOpen, onClose }) {
                 <ul className="shortcuts-list">
                   <li><kbd>Arrow Keys</kbd> Nudge selected box by 0.5%</li>
                   <li><kbd>Shift + Arrows</kbd> Fast nudge by 3%</li>
+                  <li><kbd>[</kbd> / <kbd>]</kbd> Move selected slice earlier / later</li>
                   <li><kbd>Delete / Backspace</kbd> Remove selected box</li>
                   <li><kbd>+</kbd> / <kbd>-</kbd> Zoom in / Zoom out</li>
                   <li><kbd>0</kbd> Reset zoom to 100%</li>
