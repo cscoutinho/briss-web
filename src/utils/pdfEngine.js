@@ -615,6 +615,20 @@ async function exportRasterizedPdf({
 }
 
 /**
+ * Canonicalizes a pdf-lib box `{ x, y, width, height }` so `width` and `height`
+ * are non-negative even when the underlying PDF rectangle had inverted corners
+ * (`x1 > x2` or `y1 > y2`). Returns `null` for nullish input.
+ */
+export function normalizePdfBox(box) {
+  if (!box) return null;
+  const x = box.width < 0 ? box.x + box.width : box.x;
+  const y = box.height < 0 ? box.y + box.height : box.y;
+  const width = Math.abs(box.width);
+  const height = Math.abs(box.height);
+  return { x, y, width, height };
+}
+
+/**
  * Export Cropped and Sliced PDF losslessly using pdf-lib for unencrypted PDFs,
  * or via high-resolution PDF.js rasterization for permissions-encrypted PDFs.
  * Perfectly handles page rotation, MediaBox offsets, CropBox, TrimBox, BleedBox.
@@ -665,13 +679,17 @@ export async function exportCroppedPdf({
 
   // Helper to compute and apply crop bounds to a PDFPage
   const applyBoxToPage = (page, box) => {
-    const mediaBox = page.getMediaBox() || {
-      x: 0,
-      y: 0,
-      width: page.getWidth(),
-      height: page.getHeight(),
-    };
-    const cropBox = typeof page.getCropBox === 'function' ? page.getCropBox() : null;
+    const mediaBox = normalizePdfBox(
+      page.getMediaBox() || {
+        x: 0,
+        y: 0,
+        width: page.getWidth(),
+        height: page.getHeight(),
+      }
+    );
+    const cropBox = normalizePdfBox(
+      typeof page.getCropBox === 'function' ? page.getCropBox() : null
+    );
 
     let sourceBox = mediaBox;
     if (cropBox) {
