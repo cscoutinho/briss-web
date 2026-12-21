@@ -7,13 +7,115 @@ if (typeof window !== 'undefined') {
   pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.js';
 }
 
+const DEFAULT_BACKGROUND = {
+  r: 255,
+  g: 255,
+  b: 255,
+  luminance: 255,
+  css: 'rgb(255, 255, 255)',
+};
+
+function medianFromHistogram(hist, sampleCount) {
+  const mid = Math.floor(sampleCount / 2);
+  let acc = 0;
+  for (let v = 0; v < 256; v++) {
+    acc += hist[v];
+    if (acc > mid) return v;
+  }
+  return 255;
+}
+
+/**
+ * Estimate page background RGB color and relative luminance by sampling a thin
+ * perimeter ring along all four edges and taking the per-channel median.
+ */
+function estimateBackgroundFromImageData(imgData, width, height) {
+  if (!imgData || width <= 0 || height <= 0) {
+    return DEFAULT_BACKGROUND;
+  }
+
+  const ring = Math.max(1, Math.min(4, Math.floor(Math.min(width, height) / 8)));
+  const rHist = new Uint32Array(256);
+  const gHist = new Uint32Array(256);
+  const bHist = new Uint32Array(256);
+  let sampleCount = 0;
+
+  const samplePixel = (x, y) => {
+    const idx = (y * width + x) * 4;
+    if (imgData[idx + 3] <= 40) return;
+    rHist[imgData[idx]]++;
+    gHist[imgData[idx + 1]]++;
+    bHist[imgData[idx + 2]]++;
+    sampleCount++;
+  };
+
+  // Top perimeter strip
+  for (let y = 0; y < ring; y++) {
+    for (let x = 0; x < width; x++) {
+      samplePixel(x, y);
+    }
+  }
+
+  // Bottom perimeter strip
+  const bottomStart = Math.max(ring, height - ring);
+  for (let y = bottomStart; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      samplePixel(x, y);
+    }
+  }
+
+  // Left and right perimeter strips (excluding corners already sampled)
+  const rightStart = Math.max(ring, width - ring);
+  for (let y = ring; y < bottomStart; y++) {
+    for (let x = 0; x < ring; x++) {
+      samplePixel(x, y);
+    }
+    for (let x = rightStart; x < width; x++) {
+      samplePixel(x, y);
+    }
+  }
+
+  if (sampleCount === 0) {
+    return DEFAULT_BACKGROUND;
+  }
+
+  const r = medianFromHistogram(rHist, sampleCount);
+  const g = medianFromHistogram(gHist, sampleCount);
+  const b = medianFromHistogram(bHist, sampleCount);
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+  return {
+    r,
+    g,
+    b,
+    luminance,
+    css: `rgb(${r}, ${g}, ${b})`,
+  };
+}
+
+/**
+ * Classify a pixel as content when any RGB channel differs from the estimated
+ * background by more than `tolerance` (Chebyshev / L-infinity RGB distance).
+ * On pure white (255, 255, 255), tolerance = 17 matches threshold < 238 and
+ * tolerance = 21 matches threshold < 234 identically.
+ */
+function isContentPixel(r, g, b, bg, tolerance) {
+  return (
+    Math.abs(r - bg.r) > tolerance ||
+    Math.abs(g - bg.g) > tolerance ||
+    Math.abs(b - bg.b) > tolerance
+  );
+}
+
 /**
  * Scan Page Visual Bounds (capturing both full-page ink and core body zone)
  */
 function scanPageVisualBounds(ctx, width, height, scale) {
   const imgData = ctx.getImageData(0, 0, width, height).data;
+  const bg = estimateBackgroundFromImageData(imgData, width, height);
 
-  const threshold = 234;
+  // Equivalent to RGB < 234 on pure white (#ffffff)
+  const tolerance = 21;
   let fullMinX = width;
   let fullMaxX = 0;
   let fullMinY = height;
@@ -36,7 +138,7 @@ function scanPageVisualBounds(ctx, width, height, scale) {
       const b = imgData[idx + 2];
       const a = imgData[idx + 3];
 
-      if (a > 40 && (r < threshold || g < threshold || b < threshold)) {
+      if (a > 40 && isContentPixel(r, g, b, bg, tolerance)) {
         totalInkPixels++;
         if (x < fullMinX) fullMinX = x;
         if (x > fullMaxX) fullMaxX = x;
@@ -288,8 +390,12 @@ export async function generateCompositeOverlay({
   compositeCanvas.height = height;
   const ctx = compositeCanvas.getContext('2d', { willReadFrequently: true });
 
-  // Pure white base
-  ctx.fillStyle = '#ffffff';
+  // Default base fill (updated to estimated page background after first page renders)
+  let bgFill = '#ffffff';
+  let blendMode = 'darken';
+  let hasBasePage = false;
+
+  ctx.fillStyle = bgFill;
   ctx.fillRect(0, 0, width, height);
 
   // Temporary page canvas
@@ -314,7 +420,7 @@ export async function generateCompositeOverlay({
       }
 
       pageCtx.clearRect(0, 0, pageWidth, pageHeight);
-      pageCtx.fillStyle = '#ffffff';
+      pageCtx.fillStyle = hasBasePage ? bgFill : '#ffffff';
       pageCtx.fillRect(0, 0, pageWidth, pageHeight);
 
       await page.render({
@@ -322,12 +428,22 @@ export async function generateCompositeOverlay({
         viewport: pageViewport,
       }).promise;
 
-      // Darken composite blend mode: min(source, destination)
+      if (!hasBasePage) {
+        const firstPageData = pageCtx.getImageData(0, 0, pageWidth, pageHeight).data;
+        const bg = estimateBackgroundFromImageData(firstPageData, pageWidth, pageHeight);
+        bgFill = bg.css;
+        blendMode = bg.luminance < 128 ? 'lighten' : 'darken';
+        ctx.fillStyle = bgFill;
+        ctx.fillRect(0, 0, width, height);
+      }
+
+      // Adaptive composite blend mode: 'lighten' for dark backgrounds, 'darken' for light backgrounds
       ctx.save();
-      ctx.globalCompositeOperation = i === 0 ? 'source-over' : 'darken';
-      ctx.globalAlpha = i === 0 ? 1.0 : opacity;
+      ctx.globalCompositeOperation = !hasBasePage ? 'source-over' : blendMode;
+      ctx.globalAlpha = !hasBasePage ? 1.0 : opacity;
       ctx.drawImage(pageCanvas, 0, 0, pageWidth, pageHeight, 0, 0, width, height);
       ctx.restore();
+      hasBasePage = true;
 
       if (typeof page.cleanup === 'function') page.cleanup();
 
@@ -375,8 +491,11 @@ export function detectContentBounds(canvas, paddingPercent = 0.035, region = nul
   let maxY = startY;
   let found = false;
 
-  // Threshold for detecting content vs whitespace
-  const threshold = 238;
+  // Estimate background from full canvas perimeter so region-scoped scans still use the page margin color
+  const bg = estimateBackgroundFromImageData(imgData, width, height);
+
+  // Equivalent to RGB < 238 on pure white (#ffffff)
+  const tolerance = 17;
 
   for (let y = startY; y < endY; y += 2) {
     for (let x = startX; x < endX; x += 2) {
@@ -386,7 +505,7 @@ export function detectContentBounds(canvas, paddingPercent = 0.035, region = nul
       const b = imgData[idx + 2];
       const a = imgData[idx + 3];
 
-      if (a > 50 && (r < threshold || g < threshold || b < threshold)) {
+      if (a > 50 && isContentPixel(r, g, b, bg, tolerance)) {
         found = true;
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
