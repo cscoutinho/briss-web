@@ -1,6 +1,7 @@
-import React, { useRef, useState, useEffect, useCallback } from 'react';
+import React, { useRef, useState, useEffect, useLayoutEffect, useCallback } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { getOrderedBoxes, normalizeBoxOrder, reorderBox } from '../utils/boxOrder';
+import { clampContextMenuPosition } from '../utils/contextMenuPosition';
 
 export default function BrissCanvas({
   clusters,
@@ -26,13 +27,52 @@ export default function BrissCanvas({
 
   // Context Menu State
   const [contextMenu, setContextMenu] = useState(null);
+  const contextMenuRef = useRef(null);
+  const isContextMenuOpen = contextMenu !== null;
 
-  // Close context menu on window click
+  // Close context menu on window click, resize, or scroll outside the menu
   useEffect(() => {
+    if (!isContextMenuOpen) return;
+
     const handleClose = () => setContextMenu(null);
+    const handleScroll = (e) => {
+      if (contextMenuRef.current && e.target instanceof Node && contextMenuRef.current.contains(e.target)) {
+        return;
+      }
+      setContextMenu(null);
+    };
+
     window.addEventListener('click', handleClose);
-    return () => window.removeEventListener('click', handleClose);
-  }, []);
+    window.addEventListener('resize', handleClose);
+    window.addEventListener('scroll', handleScroll, true);
+    return () => {
+      window.removeEventListener('click', handleClose);
+      window.removeEventListener('resize', handleClose);
+      window.removeEventListener('scroll', handleScroll, true);
+    };
+  }, [isContextMenuOpen]);
+
+  // Close context menu when zoom changes so it does not stay detached
+  useEffect(() => {
+    setContextMenu(null);
+  }, [zoom]);
+
+  // Measure and clamp context menu within viewport before paint
+  useLayoutEffect(() => {
+    if (!contextMenu || !contextMenuRef.current) return;
+    const rect = contextMenuRef.current.getBoundingClientRect();
+    const { left, top } = clampContextMenuPosition({
+      x: contextMenu.rawX,
+      y: contextMenu.rawY,
+      menuWidth: Math.ceil(rect.width),
+      menuHeight: Math.ceil(rect.height),
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+    });
+    if (left !== contextMenu.left || top !== contextMenu.top) {
+      setContextMenu((prev) => (prev ? { ...prev, left, top } : null));
+    }
+  }, [contextMenu, clusters]);
 
   // Helper to convert screen pointer event to normalized (0..1) coordinates within a cluster sheet
   const getNormalizedPoint = useCallback((e, clusterSheetElem) => {
@@ -110,8 +150,10 @@ export default function BrissCanvas({
     e.stopPropagation();
     onSelectBox(cluster.id, box.id);
     setContextMenu({
-      x: e.clientX,
-      y: e.clientY,
+      rawX: e.clientX,
+      rawY: e.clientY,
+      left: e.clientX,
+      top: e.clientY,
       clusterId: cluster.id,
       boxId: box.id,
     });
@@ -585,8 +627,9 @@ export default function BrissCanvas({
         const isLastSlice = contextBoxIdx >= contextOrderedBoxes.length - 1;
         return (
           <div
+            ref={contextMenuRef}
             className="briss-context-menu"
-            style={{ top: `${contextMenu.y}px`, left: `${contextMenu.x}px` }}
+            style={{ top: `${contextMenu.top}px`, left: `${contextMenu.left}px` }}
             onClick={(e) => e.stopPropagation()}
           >
             <div
