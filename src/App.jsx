@@ -350,11 +350,17 @@ export default function App() {
 
       const croppedBytes = await exportCroppedPdf({
         rawBytes: pdfData.rawBytes,
+        pdfJsDoc: pdfData.pdfJsDoc,
+        isEncrypted: Boolean(pdfData.isEncrypted),
         clusters,
         pageAssignments,
         safetyPaddingPoints: 4,
         onProgress: (p) => setExportProgress(p),
       });
+
+      if (!(croppedBytes instanceof Uint8Array) || croppedBytes.length === 0) {
+        throw new Error('Export produced an empty PDF.');
+      }
 
       const blob = new Blob([croppedBytes], { type: 'application/pdf' });
       const url = URL.createObjectURL(blob);
@@ -639,6 +645,7 @@ export default function App() {
         }}
         isExporting={isExporting}
         exportProgress={exportProgress}
+        isEncrypted={Boolean(pdfData?.isEncrypted)}
       />
 
       {/* Preview Dialog */}
