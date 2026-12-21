@@ -129,6 +129,7 @@ export function generateClusters(
           y: 0.0,
           width: 1.0,
           height: 1.0,
+          order: 0,
         },
       ],
     });
@@ -193,6 +194,7 @@ export function generateClusters(
               y: 0.04,
               width: 0.92,
               height: 0.92,
+              order: 0,
             },
           ],
         });
@@ -221,6 +223,7 @@ export function generateClusters(
               y: 0.15,
               width: 0.70,
               height: 0.70,
+              order: 0,
             },
           ],
         });
@@ -247,6 +250,7 @@ export function generateClusters(
               y: 0.08,
               width: 0.84,
               height: 0.84,
+              order: 0,
             },
           ],
         });
@@ -273,6 +277,7 @@ export function generateClusters(
               y: 0.08,
               width: 0.84,
               height: 0.84,
+              order: 0,
             },
           ],
         });
@@ -297,6 +302,7 @@ export function generateClusters(
             y: 0.08,
             width: 0.84,
             height: 0.84,
+            order: 0,
           },
         ],
       });

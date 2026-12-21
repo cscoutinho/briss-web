@@ -229,13 +229,16 @@
   padding: 24px;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  min-width: 100%;
+  width: fit-content;
   min-height: 100%;
 }
 
 .briss-loading-banner {
   position: fixed;
   top: 70px;
+  left: 50%;
+  transform: translateX(-50%);
   background-color: #1e293b;
   color: #ffffff;
   padding: 6px 16px;
@@ -245,12 +248,51 @@
   z-index: 1000;
 }
 
+.briss-error-banner {
+  position: sticky;
+  top: 0;
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  background-color: #fef2f2;
+  border-bottom: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 12px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  flex-shrink: 0;
+}
+
+.briss-error-banner-message {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  word-break: break-word;
+}
+
+.briss-error-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.briss-error-dismiss-btn {
+  border-color: #fca5a5;
+  color: #991b1b;
+}
+
+.briss-error-dismiss-btn:hover:not(:disabled) {
+  background: #fee2e2;
+}
+
 .briss-clusters-container {
   display: flex;
   align-items: flex-start;
-  justify-content: center;
   gap: 32px;
-  transition: transform 50ms ease-out;
+  margin: 0 auto;
   padding-bottom: 60px;
 }
 
@@ -259,6 +301,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 .briss-cluster-header {
@@ -445,9 +488,11 @@
   background-color: #dc2626;
   color: #ffffff;
 }
-.context-item.disabled {
+.context-item.disabled,
+.context-item.disabled:hover {
   color: #94a3b8;
-  cursor: default;
+  background-color: transparent;
+  cursor: not-allowed;
 }
 
 .context-sep {
@@ -822,6 +867,18 @@
   padding: 32px;
 }
 
+.briss-center-notice.error p {
+  color: #fecaca;
+}
+
+.briss-center-notice-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .briss-spinner {
   width: 28px;
   height: 28px;
@@ -850,8 +907,6 @@
   background-color: #2e3440;
   overflow: auto;
   display: flex;
-  align-items: center;
-  justify-content: center;
   position: relative;
   padding: 20px;
 }
@@ -859,6 +914,8 @@
 .preview-loading-tag {
   position: absolute;
   top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
   background-color: rgba(30, 41, 59, 0.9);
   color: #ffffff;
   padding: 4px 12px;
@@ -875,14 +932,15 @@
   background-color: #ffffff;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
   border: 1px solid #4c566a;
-  transition: transform 100ms ease-out;
   display: flex;
+  margin: auto;
+  flex-shrink: 0;
 }
 
 .briss-preview-canvas {
   display: block;
-  max-width: 100%;
-  max-height: 100%;
+  width: 100%;
+  height: 100%;
 }
 
 .preview-button-bar {
@@ -966,6 +1024,16 @@
   flex-direction: column;
   gap: 6px;
   margin-top: 8px;
+}
+
+.dialog-encrypted-warning {
+  background-color: #fef3c7;
+  border: 1px solid #fde68a;
+  border-radius: 4px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .warn-icon-row {

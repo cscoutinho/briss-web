@@ -1,5 +1,6 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import { PDFDocument, rgb, degrees, StandardFonts } from 'pdf-lib';
+import { getOrderedBoxes } from './boxOrder.js';
 
 // Set up PDF.js worker with local public worker and CDN fallback
 if (typeof window !== 'undefined') {
@@ -122,6 +123,30 @@ export async function loadPdf(fileOrBuffer, onProgress = () => {}) {
 
   const numPages = pdfDoc.numPages;
 
+  let isEncrypted = false;
+  try {
+    const [metadata, permissions] = await Promise.all([
+      typeof pdfDoc.getMetadata === 'function' ? pdfDoc.getMetadata() : null,
+      typeof pdfDoc.getPermissions === 'function' ? pdfDoc.getPermissions() : null,
+    ]);
+    if (metadata?.info?.EncryptFilterName || permissions !== null) {
+      isEncrypted = true;
+    }
+  } catch (err) {
+    console.warn('Unable to read PDF encryption metadata from PDF.js:', err);
+  }
+
+  if (!isEncrypted) {
+    try {
+      const probePdf = await PDFDocument.load(rawBytes, { ignoreEncryption: true });
+      if (probePdf.isEncrypted) {
+        isEncrypted = true;
+      }
+    } catch {
+      // Non-fatal: exportCroppedPdf will still enforce encryption checks before saving
+    }
+  }
+
   // Extract page metadata & visual bounds in parallel batches of 20 pages
   const pagesMeta = [];
   const BATCH_SIZE = 20;
@@ -206,6 +231,7 @@ export async function loadPdf(fileOrBuffer, onProgress = () => {}) {
     fileName,
     numPages,
     pagesMeta,
+    isEncrypted,
   };
 }
 
@@ -407,8 +433,183 @@ export function detectContentBounds(canvas, paddingPercent = 0.035, region = nul
   };
 }
 
+const RASTER_EXPORT_SCALE = 2.0;
+const RASTER_MAX_DIMENSION = 4096;
+const RASTER_JPEG_QUALITY = 0.92;
+
+function buildPageBoxMap(totalPages, clusters, pageAssignments) {
+  const clusterMap = new Map();
+  (clusters || []).forEach((c) => clusterMap.set(c.id, c));
+
+  const pageBoxMap = [];
+  let hasMultiBox = false;
+
+  for (let pageIdx = 0; pageIdx < totalPages; pageIdx++) {
+    const pageNum = pageIdx + 1;
+    const clusterId = pageAssignments?.[pageNum] || clusters?.[0]?.id;
+    const cluster = clusterMap.get(clusterId) || clusters?.[0];
+
+    const boxes = cluster && cluster.boxes && cluster.boxes.length > 0
+      ? cluster.boxes
+      : [{ x: 0, y: 0, width: 1, height: 1 }];
+
+    const orderedBoxes = getOrderedBoxes(boxes);
+
+    if (orderedBoxes.length > 1) {
+      hasMultiBox = true;
+    }
+    pageBoxMap.push({ pageIdx, boxes: orderedBoxes });
+  }
+
+  return { pageBoxMap, hasMultiBox };
+}
+
+async function canvasToJpegBytes(canvas, quality = RASTER_JPEG_QUALITY) {
+  if (typeof canvas.toBlob === 'function') {
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+    if (blob) {
+      const buffer = await blob.arrayBuffer();
+      return new Uint8Array(buffer);
+    }
+  }
+
+  const dataUrl = canvas.toDataURL('image/jpeg', quality);
+  const base64 = dataUrl.split(',')[1] || '';
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
 /**
- * Export Cropped and Sliced PDF losslessly using pdf-lib
+ * Rasterized PDF.js export fallback for permissions-encrypted PDFs.
+ * Renders each page via pdfjs-dist (which transparently decrypts permissions-encrypted PDFs),
+ * crops each configured box in visual coordinates (respecting rotation and safety padding),
+ * and embeds the cropped slices into a fresh unencrypted PDFDocument.
+ */
+async function exportRasterizedPdf({
+  pdfJsDoc,
+  clusters,
+  pageAssignments,
+  safetyPaddingPoints = 4,
+  renderScale = RASTER_EXPORT_SCALE,
+  imageQuality = RASTER_JPEG_QUALITY,
+  onProgress = () => {},
+}) {
+  if (typeof document === 'undefined') {
+    throw new Error('Rasterized export requires a browser canvas environment.');
+  }
+
+  const totalPages = pdfJsDoc.numPages;
+  const { pageBoxMap } = buildPageBoxMap(totalPages, clusters, pageAssignments);
+  const totalSlices = pageBoxMap.reduce((sum, entry) => sum + entry.boxes.length, 0);
+
+  const outputPdf = await PDFDocument.create();
+  if (totalSlices === 0) {
+    onProgress(100);
+    return outputPdf.save({ useObjectStreams: true });
+  }
+
+  const clampedTargetScale = Math.min(RASTER_EXPORT_SCALE, Math.max(0.5, renderScale));
+  let completedSlices = 0;
+
+  for (let i = 0; i < totalPages; i++) {
+    const { pageIdx, boxes } = pageBoxMap[i];
+    const pageNum = pageIdx + 1;
+
+    let page = null;
+    const pageCanvas = document.createElement('canvas');
+    const sliceCanvas = document.createElement('canvas');
+
+    try {
+      page = await pdfJsDoc.getPage(pageNum);
+      // PDF.js getViewport() already applies page rotation and CropBox/MediaBox intersection
+      const baseViewport = page.getViewport({ scale: 1.0 });
+      const baseWidth = Math.max(1, baseViewport.width);
+      const baseHeight = Math.max(1, baseViewport.height);
+      const maxBaseDim = Math.max(baseWidth, baseHeight);
+      const effectiveScale = Math.min(clampedTargetScale, RASTER_MAX_DIMENSION / maxBaseDim);
+      const renderViewport = page.getViewport({ scale: effectiveScale });
+
+      const fullW = Math.max(1, Math.round(renderViewport.width));
+      const fullH = Math.max(1, Math.round(renderViewport.height));
+      pageCanvas.width = fullW;
+      pageCanvas.height = fullH;
+
+      const pageCtx = pageCanvas.getContext('2d');
+      pageCtx.fillStyle = '#ffffff';
+      pageCtx.fillRect(0, 0, fullW, fullH);
+
+      await page.render({
+        canvasContext: pageCtx,
+        viewport: renderViewport,
+      }).promise;
+
+      const scaleX = fullW / baseWidth;
+      const scaleY = fullH / baseHeight;
+
+      for (const box of boxes) {
+        const isFullPage = box.x === 0 && box.y === 0 && box.width === 1 && box.height === 1;
+        const pad = isFullPage ? 0 : Math.max(0, safetyPaddingPoints);
+
+        const rawPtX = box.x * baseWidth;
+        const rawPtY = box.y * baseHeight;
+        const rawPtW = Math.max(1, box.width * baseWidth);
+        const rawPtH = Math.max(1, box.height * baseHeight);
+
+        const finalPtX = Math.max(0, Math.min(baseWidth, rawPtX - pad));
+        const finalPtY = Math.max(0, Math.min(baseHeight, rawPtY - pad));
+        const finalPtRight = Math.min(baseWidth, Math.max(finalPtX, rawPtX + rawPtW + pad));
+        const finalPtBottom = Math.min(baseHeight, Math.max(finalPtY, rawPtY + rawPtH + pad));
+        const finalPtW = Math.max(1, finalPtRight - finalPtX);
+        const finalPtH = Math.max(1, finalPtBottom - finalPtY);
+
+        const srcX = Math.max(0, Math.min(fullW - 1, Math.floor(finalPtX * scaleX)));
+        const srcY = Math.max(0, Math.min(fullH - 1, Math.floor(finalPtY * scaleY)));
+        const srcRight = Math.min(fullW, Math.max(srcX + 1, Math.ceil(finalPtRight * scaleX)));
+        const srcBottom = Math.min(fullH, Math.max(srcY + 1, Math.ceil(finalPtBottom * scaleY)));
+        const srcW = Math.max(1, srcRight - srcX);
+        const srcH = Math.max(1, srcBottom - srcY);
+
+        sliceCanvas.width = srcW;
+        sliceCanvas.height = srcH;
+        const sliceCtx = sliceCanvas.getContext('2d');
+        sliceCtx.fillStyle = '#ffffff';
+        sliceCtx.fillRect(0, 0, srcW, srcH);
+        sliceCtx.drawImage(pageCanvas, srcX, srcY, srcW, srcH, 0, 0, srcW, srcH);
+
+        const jpegBytes = await canvasToJpegBytes(sliceCanvas, imageQuality);
+        const embeddedImage = await outputPdf.embedJpg(jpegBytes);
+        const outPage = outputPdf.addPage([finalPtW, finalPtH]);
+        outPage.drawImage(embeddedImage, {
+          x: 0,
+          y: 0,
+          width: finalPtW,
+          height: finalPtH,
+        });
+
+        completedSlices++;
+        onProgress(Math.round((completedSlices / totalSlices) * 100));
+      }
+    } finally {
+      if (page && typeof page.cleanup === 'function') {
+        page.cleanup();
+      }
+      pageCanvas.width = 0;
+      pageCanvas.height = 0;
+      sliceCanvas.width = 0;
+      sliceCanvas.height = 0;
+    }
+  }
+
+  return outputPdf.save({ useObjectStreams: true });
+}
+
+/**
+ * Export Cropped and Sliced PDF losslessly using pdf-lib for unencrypted PDFs,
+ * or via high-resolution PDF.js rasterization for permissions-encrypted PDFs.
  * Perfectly handles page rotation, MediaBox offsets, CropBox, TrimBox, BleedBox.
  * 
  * Performance & Size Optimizations:
@@ -418,42 +619,42 @@ export function detectContentBounds(canvas, paddingPercent = 0.035, region = nul
  */
 export async function exportCroppedPdf({
   rawBytes,
+  pdfJsDoc = null,
+  isEncrypted = false,
   clusters,
   pageAssignments,
   safetyPaddingPoints = 4,
   onProgress = () => {},
 }) {
-  const originalPdf = await PDFDocument.load(rawBytes, { ignoreEncryption: true });
-  const totalPages = originalPdf.getPageCount();
-
-  const clusterMap = new Map();
-  clusters.forEach((c) => clusterMap.set(c.id, c));
-
-  // Determine boxes for each page
-  const pageBoxMap = [];
-  let hasMultiBox = false;
-
-  for (let pageIdx = 0; pageIdx < totalPages; pageIdx++) {
-    const pageNum = pageIdx + 1;
-    const clusterId = pageAssignments[pageNum] || clusters[0]?.id;
-    const cluster = clusterMap.get(clusterId) || clusters[0];
-
-    const boxes = cluster && cluster.boxes && cluster.boxes.length > 0
-      ? cluster.boxes
-      : [{ x: 0, y: 0, width: 1, height: 1 }];
-
-    const sortedBoxes = [...boxes].sort((a, b) => {
-      if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
-      const yDiff = a.y - b.y;
-      if (Math.abs(yDiff) > 0.1) return yDiff;
-      return a.x - b.x;
-    });
-
-    if (sortedBoxes.length > 1) {
-      hasMultiBox = true;
+  if (isEncrypted) {
+    if (!pdfJsDoc) {
+      throw new Error('Cannot export encrypted PDF without a loaded PDF.js document instance.');
     }
-    pageBoxMap.push({ pageIdx, boxes: sortedBoxes });
+    return exportRasterizedPdf({
+      pdfJsDoc,
+      clusters,
+      pageAssignments,
+      safetyPaddingPoints,
+      onProgress,
+    });
   }
+
+  const originalPdf = await PDFDocument.load(rawBytes, { ignoreEncryption: true });
+  if (originalPdf.isEncrypted) {
+    if (!pdfJsDoc) {
+      throw new Error('Cannot export encrypted PDF without a loaded PDF.js document instance.');
+    }
+    return exportRasterizedPdf({
+      pdfJsDoc,
+      clusters,
+      pageAssignments,
+      safetyPaddingPoints,
+      onProgress,
+    });
+  }
+
+  const totalPages = originalPdf.getPageCount();
+  const { pageBoxMap, hasMultiBox } = buildPageBoxMap(totalPages, clusters, pageAssignments);
 
   // Helper to compute and apply crop bounds to a PDFPage
   const applyBoxToPage = (page, box) => {

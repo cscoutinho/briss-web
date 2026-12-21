@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { renderPageToCanvas } from '../utils/pdfEngine';
+import { buildPreviewItems } from '../utils/boxOrder';
 
 export default function CroppedPreviewModal({
   isOpen,
@@ -14,42 +15,19 @@ export default function CroppedPreviewModal({
   const [currentIndex, setCurrentIndex] = useState(0);
   const [zoom, setZoom] = useState(1.0);
   const [loading, setLoading] = useState(false);
+  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
 
   const canvasRef = useRef(null);
 
   // Build the list of all output slices (source page + crop box)
   useEffect(() => {
-    if (!isOpen || !pdfJsDoc || !clusters || clusters.length === 0) return;
-
-    const clusterMap = new Map();
-    clusters.forEach((c) => clusterMap.set(c.id, c));
-
-    const items = [];
-    for (let p = 1; p <= numPages; p++) {
-      const clusterId = pageAssignments[p] || clusters[0]?.id;
-      const cluster = clusterMap.get(clusterId) || clusters[0];
-      const boxes = cluster?.boxes?.length > 0
-        ? cluster.boxes
-        : [{ x: 0, y: 0, width: 1, height: 1, name: 'Rect 1' }];
-
-      // Sort boxes by reading order
-      const sortedBoxes = [...boxes].sort((a, b) => {
-        const yDiff = a.y - b.y;
-        if (Math.abs(yDiff) > 0.1) return yDiff;
-        return a.x - b.x;
-      });
-
-      sortedBoxes.forEach((box, boxIdx) => {
-        items.push({
-          sourcePage: p,
-          box,
-          boxIndex: boxIdx + 1,
-          totalBoxesOnPage: sortedBoxes.length,
-          clusterName: cluster?.name,
-        });
-      });
+    if (!isOpen) {
+      setCanvasSize({ width: 0, height: 0 });
+      return;
     }
+    if (!pdfJsDoc || !clusters || clusters.length === 0) return;
 
+    const items = buildPreviewItems({ clusters, pageAssignments, numPages });
     setOutputItems(items);
     setCurrentIndex(0);
   }, [isOpen, pdfJsDoc, clusters, pageAssignments, numPages]);
@@ -79,6 +57,7 @@ export default function CroppedPreviewModal({
         const targetCanvas = canvasRef.current;
         targetCanvas.width = safeW;
         targetCanvas.height = safeH;
+        setCanvasSize({ width: safeW, height: safeH });
 
         const ctx = targetCanvas.getContext('2d');
         ctx.clearRect(0, 0, safeW, safeH);
@@ -109,6 +88,12 @@ export default function CroppedPreviewModal({
   if (!isOpen) return null;
 
   const currentItem = outputItems[currentIndex];
+  const holderStyle = canvasSize.width > 0 && canvasSize.height > 0
+    ? {
+        width: `${Math.round(canvasSize.width * zoom)}px`,
+        height: `${Math.round(canvasSize.height * zoom)}px`,
+      }
+    : undefined;
 
   return (
     <div className="briss-dialog-backdrop" onClick={onClose}>
@@ -133,7 +118,7 @@ export default function CroppedPreviewModal({
 
           <div
             className="preview-canvas-holder"
-            style={{ transform: `scale(${zoom})`, transformOrigin: 'center center' }}
+            style={holderStyle}
           >
             <canvas ref={canvasRef} className="briss-preview-canvas" />
           </div>

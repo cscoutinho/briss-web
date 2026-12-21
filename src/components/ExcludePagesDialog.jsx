@@ -24,7 +24,6 @@ export default function ExcludePagesDialog({
     if (e) e.preventDefault();
     const pages = parsePageRangeString(inputVal, numPages);
     onApplyExcludedPages(pages);
-    onClose();
   };
 
   return (
