@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { renderPageToCanvas } from '../utils/pdfEngine';
+import { buildPreviewItems } from '../utils/boxOrder';
 
 export default function CroppedPreviewModal({
   isOpen,
@@ -26,35 +27,7 @@ export default function CroppedPreviewModal({
     }
     if (!pdfJsDoc || !clusters || clusters.length === 0) return;
 
-    const clusterMap = new Map();
-    clusters.forEach((c) => clusterMap.set(c.id, c));
-
-    const items = [];
-    for (let p = 1; p <= numPages; p++) {
-      const clusterId = pageAssignments[p] || clusters[0]?.id;
-      const cluster = clusterMap.get(clusterId) || clusters[0];
-      const boxes = cluster?.boxes?.length > 0
-        ? cluster.boxes
-        : [{ x: 0, y: 0, width: 1, height: 1, name: 'Rect 1' }];
-
-      // Sort boxes by reading order
-      const sortedBoxes = [...boxes].sort((a, b) => {
-        const yDiff = a.y - b.y;
-        if (Math.abs(yDiff) > 0.1) return yDiff;
-        return a.x - b.x;
-      });
-
-      sortedBoxes.forEach((box, boxIdx) => {
-        items.push({
-          sourcePage: p,
-          box,
-          boxIndex: boxIdx + 1,
-          totalBoxesOnPage: sortedBoxes.length,
-          clusterName: cluster?.name,
-        });
-      });
-    }
-
+    const items = buildPreviewItems({ clusters, pageAssignments, numPages });
     setOutputItems(items);
     setCurrentIndex(0);
   }, [isOpen, pdfJsDoc, clusters, pageAssignments, numPages]);

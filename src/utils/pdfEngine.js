@@ -1,5 +1,6 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import { PDFDocument, rgb, degrees, StandardFonts } from 'pdf-lib';
+import { getOrderedBoxes } from './boxOrder.js';
 
 // Set up PDF.js worker with local public worker and CDN fallback
 if (typeof window !== 'undefined') {
@@ -452,17 +453,12 @@ function buildPageBoxMap(totalPages, clusters, pageAssignments) {
       ? cluster.boxes
       : [{ x: 0, y: 0, width: 1, height: 1 }];
 
-    const sortedBoxes = [...boxes].sort((a, b) => {
-      if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
-      const yDiff = a.y - b.y;
-      if (Math.abs(yDiff) > 0.1) return yDiff;
-      return a.x - b.x;
-    });
+    const orderedBoxes = getOrderedBoxes(boxes);
 
-    if (sortedBoxes.length > 1) {
+    if (orderedBoxes.length > 1) {
       hasMultiBox = true;
     }
-    pageBoxMap.push({ pageIdx, boxes: sortedBoxes });
+    pageBoxMap.push({ pageIdx, boxes: orderedBoxes });
   }
 
   return { pageBoxMap, hasMultiBox };
