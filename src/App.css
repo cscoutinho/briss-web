@@ -613,6 +613,17 @@
 .dialog-input:focus {
   border-color: #0066cc;
 }
+.dialog-input-error,
+.dialog-input-error:focus {
+  border-color: #dc2626;
+  background-color: #fef2f2;
+}
+.dialog-error-text {
+  font-size: 11px;
+  line-height: 1.4;
+  color: #dc2626;
+  margin-top: 2px;
+}
 
 .dialog-info-box {
   background-color: #e2e8f0;
