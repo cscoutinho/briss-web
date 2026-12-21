@@ -468,7 +468,11 @@
   background-color: #ffffff;
   border: 1px solid #94a3b8;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-  min-width: 180px;
+  min-width: min(180px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  box-sizing: border-box;
   padding: 4px 0;
   z-index: 2000;
   border-radius: 2px;
