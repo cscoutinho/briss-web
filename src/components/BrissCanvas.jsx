@@ -353,7 +353,10 @@ export default function BrissCanvas({
   const handleDeleteBox = (clusterId, boxId) => {
     const cluster = clusters.find((c) => c.id === clusterId);
     const orderedBoxes = getOrderedBoxes(cluster?.boxes);
-    if (!cluster || orderedBoxes.length <= 1) return;
+    if (!cluster || orderedBoxes.length <= 1) {
+      setContextMenu(null);
+      return;
+    }
     const remaining = normalizeBoxOrder(orderedBoxes.filter((b) => b.id !== boxId));
     onUpdateClusterBoxes(clusterId, remaining);
     onSelectBox(clusterId, remaining[0].id);
@@ -577,9 +580,9 @@ export default function BrissCanvas({
         const contextOrderedBoxes = getOrderedBoxes(contextCluster?.boxes);
         const contextBoxIdx = contextOrderedBoxes.findIndex((b) => b.id === contextMenu.boxId);
         const canReorder = contextOrderedBoxes.length >= 2 && contextBoxIdx !== -1;
+        const canDeleteBox = contextOrderedBoxes.length > 1;
         const isFirstSlice = contextBoxIdx <= 0;
         const isLastSlice = contextBoxIdx >= contextOrderedBoxes.length - 1;
-
         return (
           <div
             className="briss-context-menu"
@@ -636,7 +639,9 @@ export default function BrissCanvas({
             )}
             <div className="context-sep" />
             <div
-              className="context-item text-danger"
+              className={`context-item text-danger${canDeleteBox ? '' : ' disabled'}`}
+              aria-disabled={!canDeleteBox}
+              title={canDeleteBox ? 'Delete this rectangle' : 'At least one rectangle is required'}
               onClick={() => handleDeleteBox(contextMenu.clusterId, contextMenu.boxId)}
             >
               Delete Rectangle

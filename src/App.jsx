@@ -434,6 +434,35 @@ export default function App() {
     handleSelectBox(selectedClusterId, remaining[0].id);
   };
 
+  // Reset All Clusters to 1 Rectangle and sync selectedBoxId
+  const handleResetAllToOneBox = () => {
+    const resetClusters = clusters.map((c) => {
+      const orderedBoxes = getOrderedBoxes(c.boxes);
+      const retainedBox =
+        orderedBoxes.length > 0
+          ? orderedBoxes[0]
+          : {
+              id: `box_${c.id}_1`,
+              name: 'Rect 1',
+              x: 0.08,
+              y: 0.08,
+              width: 0.84,
+              height: 0.84,
+            };
+      return {
+        ...c,
+        boxes: normalizeBoxOrder([retainedBox]),
+      };
+    });
+
+    setClusters(resetClusters);
+
+    const activeCluster = selectedClusterId
+      ? resetClusters.find((c) => c.id === selectedClusterId)
+      : null;
+    setSelectedBoxId(activeCluster?.boxes[0]?.id || null);
+  };
+
   // Export PDF Handler
   const handleConfirmCrop = async (outputFileName) => {
     if (!pdfData || !pdfData.rawBytes) return;
@@ -778,24 +807,7 @@ export default function App() {
         clusters={clusters}
         pageAssignments={pageAssignments}
         onConfirmCrop={handleConfirmCrop}
-        onResetAllToOneBox={() => {
-          const nextClusters = clusters.map((c) => {
-            const orderedBoxes = getOrderedBoxes(c.boxes);
-            const retainedBox = orderedBoxes.length > 0
-              ? orderedBoxes[0]
-              : { id: `box_${c.id}_1`, name: 'Rect 1', x: 0.08, y: 0.08, width: 0.84, height: 0.84 };
-            return {
-              ...c,
-              boxes: normalizeBoxOrder([retainedBox]),
-            };
-          });
-          setClusters(nextClusters);
-          const activeCluster = nextClusters.find((c) => c.id === selectedClusterId) || nextClusters[0];
-          if (activeCluster) {
-            setSelectedClusterId(activeCluster.id);
-            setSelectedBoxId(activeCluster.boxes[0]?.id || null);
-          }
-        }}
+        onResetAllToOneBox={handleResetAllToOneBox}
         isExporting={isExporting}
         exportProgress={exportProgress}
         isEncrypted={Boolean(pdfData?.isEncrypted)}

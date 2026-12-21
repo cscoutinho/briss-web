@@ -480,11 +480,11 @@
   color: #1e293b;
   cursor: pointer;
 }
-.context-item:hover {
+.context-item:hover:not(.disabled) {
   background-color: #0066cc;
   color: #ffffff;
 }
-.context-item.text-danger:hover {
+.context-item.text-danger:hover:not(.disabled) {
   background-color: #dc2626;
   color: #ffffff;
 }
