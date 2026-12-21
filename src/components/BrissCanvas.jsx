@@ -360,10 +360,7 @@ export default function BrissCanvas({
       )}
 
       {/* Side-by-Side Multi-Cluster Grid */}
-      <div 
-        className="briss-clusters-container"
-        style={{ transform: `scale(${zoom})`, transformOrigin: 'top center' }}
-      >
+      <div className="briss-clusters-container">
         {clusters.map((cluster, clusterIdx) => {
           const canvas = clusterCanvases[cluster.id];
           const isCurrentCluster = cluster.id === selectedClusterId;
@@ -419,8 +416,8 @@ export default function BrissCanvas({
               <div
                 className="briss-page-sheet"
                 style={{
-                  width: canvas ? `${canvas.width}px` : '420px',
-                  height: canvas ? `${canvas.height}px` : '600px',
+                  width: `${Math.round((canvas ? canvas.width : 420) * zoom)}px`,
+                  height: `${Math.round((canvas ? canvas.height : 600) * zoom)}px`,
                 }}
                 onPointerDown={(e) => handleSheetPointerDown(e, cluster, e.currentTarget)}
               >
